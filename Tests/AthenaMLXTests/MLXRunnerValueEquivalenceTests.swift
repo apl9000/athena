@@ -161,6 +161,42 @@ final class MLXRunnerValueEquivalenceTests: XCTestCase {
         )
     }
 
+    /// `drawdownDuration`, `currentDrawdownDuration`, `roundTripCount` and
+    /// `correlation(to:)` must match between both runners.
+    func test_singleCell_reportingMetricsMatchEventDriven() async throws {
+        let sym = Symbol("SYN")
+        let bars = makeNoisyBars(200, symbol: sym)
+        let config = makeConfig(bars: bars)
+        let strategy = MACrossoverFixture(symbol: sym, fast: 10, slow: 50)
+
+        let mlxResult = try await MLXBacktestRunner().run(
+            strategy: strategy, bars: bars, config: config
+        )
+        let edResult = try await EventDrivenRunner().run(
+            strategy: strategy, bars: bars, config: config
+        )
+        // Buy-and-hold benchmark built from the same bars' closes.
+        let benchmark = BacktestResult(
+            initialEquity: .usd(100), finalEquity: .usd(100),
+            snapshots: bars.map {
+                PortfolioSnapshot(
+                    timestamp: $0.timestamp, totalValue: Money($0.close, .usd),
+                    cash: [:], positions: [:]
+                )
+            },
+            fills: []
+        )
+
+        XCTAssertEqual(mlxResult.drawdownDuration, edResult.drawdownDuration,
+                       "drawdownDuration must be identical across both runners")
+        XCTAssertEqual(mlxResult.currentDrawdownDuration, edResult.currentDrawdownDuration,
+                       "currentDrawdownDuration must be identical across both runners")
+        XCTAssertEqual(mlxResult.roundTripCount, edResult.roundTripCount,
+                       "roundTripCount must be identical across both runners")
+        XCTAssertEqual(mlxResult.correlation(to: benchmark), edResult.correlation(to: benchmark),
+                       "correlation(to:) must be identical across both runners")
+    }
+
     // MARK: Sweep-level value equality
 
     /// Every cell in a grid sweep must produce the same `totalReturn`
