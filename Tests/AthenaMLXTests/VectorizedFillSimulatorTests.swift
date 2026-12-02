@@ -433,8 +433,8 @@ final class MLXRunnerDispatchTests: XCTestCase {
         _ = result.totalReturn
         // maxDrawdown is non-negative
         XCTAssertGreaterThanOrEqual(result.maxDrawdown, 0)
-        // sharpe is a Double
-        _ = result.sharpe
+        // sharpe is defined (non-nil) for a varying equity curve
+        XCTAssertNotNil(result.sharpe)
         // finalEquity is a Money
         _ = result.finalEquity
         // fillCount is well-defined

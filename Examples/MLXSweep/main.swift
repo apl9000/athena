@@ -59,7 +59,7 @@ private func printTable(_ results: [SweepResult]) {
         }
         let fast = r.params.int("fast") ?? 0
         let slow = r.params.int("slow") ?? 0
-        let sharpe = String(format: "%.2f", bt.sharpe)
+        let sharpe = bt.sharpe.map { String(format: "%.2f", $0) } ?? "n/a"
         print(
             "\(fast.padded(5))\(slow.padded(6))"
             + "\(pct(bt.totalReturn).padded(10))"
@@ -70,11 +70,12 @@ private func printTable(_ results: [SweepResult]) {
     print(line)
 }
 
-private func bestBySharpe(_ results: [SweepResult]) -> (ParameterSet, BacktestResult)? {
-    results.compactMap { r -> (ParameterSet, BacktestResult)? in
-        guard let bt = r.backtest else { return nil }
-        return (r.params, bt)
-    }.max { $0.1.sharpe < $1.1.sharpe }
+/// Best cell by Sharpe. Cells whose Sharpe is undefined (`nil`) are excluded.
+private func bestBySharpe(_ results: [SweepResult]) -> (ParameterSet, Double)? {
+    results.compactMap { r -> (ParameterSet, Double)? in
+        guard let sharpe = r.backtest?.sharpe else { return nil }
+        return (r.params, sharpe)
+    }.max { $0.1 < $1.1 }
 }
 
 // MARK: - Strategy
@@ -177,7 +178,7 @@ struct MLXSweepExample {
         let edTime = Date().timeIntervalSince(t0ed)
         printTable(edResults)
         if let best = bestBySharpe(edResults) {
-            print("Best by Sharpe: \(best.0) → \(String(format: "%.2f", best.1.sharpe))")
+            print("Best by Sharpe: \(best.0) → \(String(format: "%.2f", best.1))")
         }
         print(String(format: "Wall-clock: %.3fs\n", edTime))
 
@@ -194,7 +195,7 @@ struct MLXSweepExample {
         let mlxTime = Date().timeIntervalSince(t0mlx)
         printTable(mlxResults)
         if let best = bestBySharpe(mlxResults) {
-            print("Best by Sharpe: \(best.0) → \(String(format: "%.2f", best.1.sharpe))")
+            print("Best by Sharpe: \(best.0) → \(String(format: "%.2f", best.1))")
         }
         print(String(format: "Wall-clock: %.3fs\n", mlxTime))
 

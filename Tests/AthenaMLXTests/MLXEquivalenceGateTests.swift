@@ -168,6 +168,8 @@ private func makeEquivalenceFactory(symbol: Symbol) -> ClosureStrategyFactory {
 // 300 bars, Decimal arithmetic) with the pure-Swift vectorized fast path.
 // Regenerate by printing the vectorized sweep results if the fixture, the
 // fill contract, or the metric definitions intentionally change.
+// Sharpe values were recaptured for the sample (n − 1) standard deviation
+// (apl9000/hq#850).
 private struct GoldenCell {
     let fast: Int
     let slow: Int
@@ -180,16 +182,16 @@ private struct GoldenCell {
 
 private let goldenCells: [GoldenCell] = [
     GoldenCell(fast: 5,  slow: 20, fills: 15, totalReturn: -0.07301775311022075,
-               maxDrawdown: 0.17834115962037883, sharpe: -0.46116569558400955,
+               maxDrawdown: 0.17834115962037883, sharpe: -0.4603938696111318,
                finalEquity: 92_698.22468897786),
     GoldenCell(fast: 5,  slow: 50, fills: 13, totalReturn: -0.0885532531484274,
-               maxDrawdown: 0.1958997936588363, sharpe: -0.622992349646425,
+               maxDrawdown: 0.1958997936588363, sharpe: -0.6219496838953389,
                finalEquity: 91_144.67468515722),
     GoldenCell(fast: 10, slow: 20, fills: 15, totalReturn: -0.028595590759415635,
-               maxDrawdown: 0.1722558081460317, sharpe: -0.14369920190938312,
+               maxDrawdown: 0.1722558081460317, sharpe: -0.14345870098449318,
                finalEquity: 97_140.44092405846),
     GoldenCell(fast: 10, slow: 50, fills: 11, totalReturn: -0.05600762337800874,
-               maxDrawdown: 0.1924136492571617, sharpe: -0.3459208053246339,
+               maxDrawdown: 0.1924136492571617, sharpe: -0.3453418579643576,
                finalEquity: 94_399.23766219914),
 ]
 
@@ -288,7 +290,7 @@ final class MLXEquivalenceGateTests: XCTestCase {
                 accuracy: EquivalenceTolerance,
                 "Cell \(i) [\(mlx.params)]: maxDrawdown drifted from golden"
             )
-            XCTAssertEqual(
+            assertSharpeEqual(
                 mlxBT.sharpe, golden.sharpe,
                 accuracy: EquivalenceTolerance,
                 "Cell \(i) [\(mlx.params)]: sharpe drifted from golden"
