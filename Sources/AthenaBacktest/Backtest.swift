@@ -116,6 +116,115 @@ public struct BacktestResult: Sendable {
     /// `sharpe(riskFreeRate: 0, periodsPerYear: 252)`: annualized Sharpe of
     /// daily bars with a 0% risk-free rate, or `nil` when undefined.
     public var sharpe: Double? { sharpe() }
+
+    /// Longest time spent underwater, in seconds.
+    ///
+    /// A drawdown spans from a running equity peak (`snapshots[i].totalValue`)
+    /// to the first later snapshot whose value is `>=` that peak. A drawdown
+    /// still open at the last snapshot counts up to the last snapshot's
+    /// timestamp. Returns `0` with fewer than 2 snapshots or no drawdown.
+    public var drawdownDuration: TimeInterval {
+        underwaterDurations.longest
+    }
+
+    /// Time from the most recent equity peak to the last snapshot, in seconds.
+    ///
+    /// Returns `0` if the last snapshot is at a peak (value `>=` every
+    /// earlier value) or there are fewer than 2 snapshots.
+    public var currentDrawdownDuration: TimeInterval {
+        underwaterDurations.current
+    }
+
+    private var underwaterDurations: (longest: TimeInterval, current: TimeInterval) {
+        guard snapshots.count > 1, let first = snapshots.first, let last = snapshots.last else {
+            return (0, 0)
+        }
+        var peak = first.totalValue.amount
+        var peakTime = first.timestamp
+        var underwater = false
+        var longest: TimeInterval = 0
+        for snap in snapshots.dropFirst() {
+            guard snap.totalValue.amount >= peak else {
+                underwater = true
+                continue
+            }
+            if underwater {
+                longest = Swift.max(longest, snap.timestamp.timeIntervalSince(peakTime))
+                underwater = false
+            }
+            peak = snap.totalValue.amount
+            peakTime = snap.timestamp
+        }
+        let current = underwater ? last.timestamp.timeIntervalSince(peakTime) : 0
+        return (Swift.max(longest, current), current)
+    }
+
+    /// Number of completed entry → exit cycles.
+    ///
+    /// `fills` are processed in `filledAt` order, tracking net signed quantity
+    /// per `symbol` (`.buy` = +, `.sell` = −). Each time a symbol's net
+    /// position goes from non-zero back to exactly zero is one round trip. A
+    /// fill that flips through zero (e.g. long 10 → short 5) counts as one
+    /// completed round trip and opens a new position. Positions still open at
+    /// the end are not counted.
+    public var roundTripCount: Int {
+        let ordered = fills.enumerated().sorted {
+            ($0.element.filledAt, $0.offset) < ($1.element.filledAt, $1.offset)
+        }
+        var net: [Symbol: Decimal] = [:]
+        var count = 0
+        for (_, fill) in ordered {
+            let before = net[fill.symbol, default: 0]
+            let after = before + fill.side.sign * fill.quantity
+            if before != 0 && (after == 0 || (before > 0) != (after > 0)) {
+                count += 1
+            }
+            net[fill.symbol] = after
+        }
+        return count
+    }
+
+    /// Pearson correlation of simple period returns against `other`.
+    ///
+    /// The two snapshot series are joined on identical `timestamp` (when a
+    /// series has several snapshots at one timestamp, the last is used), then
+    /// simple returns are computed between consecutive joined points. Returns
+    /// `nil` if there are fewer than 3 overlapping returns or either return
+    /// series has zero variance.
+    public func correlation(to other: BacktestResult) -> Double? {
+        func values(_ snaps: [PortfolioSnapshot]) -> [Date: Double] {
+            Dictionary(
+                snaps.map { ($0.timestamp, NSDecimalNumber(decimal: $0.totalValue.amount).doubleValue) },
+                uniquingKeysWith: { _, last in last }
+            )
+        }
+        let lhs = values(snapshots)
+        let rhs = values(other.snapshots)
+        let joined = lhs.keys.filter { rhs[$0] != nil }.sorted().map { (lhs[$0]!, rhs[$0]!) }
+        guard joined.count > 1 else { return nil }
+
+        var x: [Double] = []
+        var y: [Double] = []
+        for i in 1..<joined.count {
+            let (prevX, prevY) = joined[i - 1]
+            guard prevX != 0, prevY != 0 else { continue }
+            x.append((joined[i].0 - prevX) / prevX)
+            y.append((joined[i].1 - prevY) / prevY)
+        }
+        guard x.count >= 3 else { return nil }
+
+        let n = Double(x.count)
+        let meanX = x.reduce(0, +) / n
+        let meanY = y.reduce(0, +) / n
+        var cov = 0.0, varX = 0.0, varY = 0.0
+        for (a, b) in zip(x, y) {
+            cov += (a - meanX) * (b - meanY)
+            varX += (a - meanX) * (a - meanX)
+            varY += (b - meanY) * (b - meanY)
+        }
+        guard varX > 0, varY > 0 else { return nil }
+        return Swift.min(1, Swift.max(-1, cov / (varX * varY).squareRoot()))
+    }
 }
 
 // MARK: - Engine
