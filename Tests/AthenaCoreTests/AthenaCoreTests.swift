@@ -584,6 +584,43 @@ final class AthenaCoreTests: XCTestCase {
         XCTAssertEqual(replacement.washSaleAdjustment, 20)
     }
 
+    func testUSWashSaleOnlyAdjustsMatchedPortionOfReplacementLot() async {
+        // Sell 4 of 10 at a $5/share loss; replacement lot is 10 shares @ 85.
+        // Only the 4 matched shares absorb the $20 disallowed loss; the other
+        // 6 shares must keep their original $85 basis (hq#711).
+        let cal = Calendar(identifier: .gregorian)
+        let d0 = cal.date(from: DateComponents(year: 2024, month: 1, day: 1))!
+        let d30 = cal.date(byAdding: .day, value: 30, to: d0)!
+        let d45 = cal.date(byAdding: .day, value: 45, to: d0)!
+        let p = Portfolio(baseCurrency: .usd, initialCash: .usd(10_000))
+        let regime = USWashSale()
+        await p.apply(Fill(orderId: UUID(), symbol: Symbol("X"), side: .buy,
+                           quantity: 10, price: 100, commission: .usd(0),
+                           slippageBps: 0, filledAt: d0), taxRegime: regime)
+        let provisional = await p.apply(
+            Fill(orderId: UUID(), symbol: Symbol("X"), side: .sell,
+                 quantity: 4, price: 95, commission: .usd(0),
+                 slippageBps: 0, filledAt: d30), taxRegime: regime)
+        await p.apply(Fill(orderId: UUID(), symbol: Symbol("X"), side: .buy,
+                           quantity: 10, price: 85, commission: .usd(0),
+                           slippageBps: 0, filledAt: d45), taxRegime: regime)
+        let history = await p.lotHistory
+        let (adj, lots) = regime.reconcileDisallowance(
+            dispositions: provisional, lotHistory: history)
+        XCTAssertEqual(adj[0].washSaleDisallowed?.amount, 20)
+        let replacements = lots.filter { $0.openDate == d45 }
+        XCTAssertEqual(replacements.reduce(Decimal(0)) { $0 + $1.quantity }, 10)
+        // Total basis increase equals exactly the disallowed loss.
+        XCTAssertEqual(replacements.reduce(Decimal(0)) { $0 + $1.totalCost }, 850 + 20)
+        let matched = replacements.first { $0.washSaleAdjustment != 0 }!
+        XCTAssertEqual(matched.quantity, 4)
+        XCTAssertEqual(matched.costBasis, 90)
+        XCTAssertEqual(matched.washSaleAdjustment, 5)
+        let unmatched = replacements.first { $0.washSaleAdjustment == 0 }!
+        XCTAssertEqual(unmatched.quantity, 6)
+        XCTAssertEqual(unmatched.costBasis, 85)
+    }
+
     func testUSWashSalePartialReplacement() async {
         // Sell 10 at $20 loss → -200 total loss. Replacement buy is only 4 shares.
         // 4/10 of loss disallowed = -80. Remaining -120 stays.
