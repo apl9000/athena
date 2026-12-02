@@ -53,6 +53,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `riskFreeRate / periodsPerYear`, and an annualization factor (252 daily,
   52 weekly, 12 monthly). It returns `nil` when `periodsPerYear <= 0`. The
   `sharpe` property is shorthand for `sharpe(riskFreeRate: 0, periodsPerYear: 252)`.
+- **AthenaBacktest**: `BacktestResult` reporting metrics, computed from
+  `snapshots` / `fills` so the event-driven and MLX paths share them:
+  `drawdownDuration` (longest time below a prior equity peak, open drawdown
+  counted to the last snapshot), `currentDrawdownDuration`, `roundTripCount`
+  (per-symbol net position returning to zero, flips through zero included,
+  open positions excluded) and `correlation(to:)` (Pearson correlation of
+  simple period returns on timestamp-joined snapshots; `nil` with fewer than
+  3 overlapping returns or zero variance). (apl9000/hq#851)
 
 ### Fixed
 
