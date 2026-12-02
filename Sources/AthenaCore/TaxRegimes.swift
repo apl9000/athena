@@ -92,9 +92,26 @@ internal func reconcileLossDisallowance(
             // Per-share loss disallowed = lossRemaining / qtyToMatch
             let perShareDisallowed = lossRemaining / qtyToMatch
             let amountDisallowed = perShareDisallowed * matchQty
-            // Bump replacement lot's basis
-            lots[i].costBasis += perShareDisallowed
-            lots[i].washSaleAdjustment += perShareDisallowed
+            // Bump basis only on the shares that absorbed the disallowance.
+            // If the match covers just part of the lot, split it: the
+            // matched tranche becomes a new lot (appended; it has no
+            // remaining capacity) and the unmatched remainder keeps its
+            // original id and basis.
+            if matchQty < lots[i].quantity {
+                let matched = TaxLot(
+                    symbol: lot.symbol,
+                    openDate: lot.openDate,
+                    quantity: matchQty,
+                    costBasis: lot.costBasis + perShareDisallowed,
+                    washSaleAdjustment: lot.washSaleAdjustment + perShareDisallowed
+                )
+                lots[i].quantity -= matchQty
+                lots.append(matched)
+                disallowedRemainingPerLot[matched.id] = 0
+            } else {
+                lots[i].costBasis += perShareDisallowed
+                lots[i].washSaleAdjustment += perShareDisallowed
+            }
             disallowedRemainingPerLot[lot.id] = availableQty - matchQty
             // Track on the disposition
             let prev = adjusted[origIdx].washSaleDisallowed?.amount ?? 0
