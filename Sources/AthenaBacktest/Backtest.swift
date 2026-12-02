@@ -33,6 +33,34 @@ public struct BacktestConfig: Sendable {
     }
 }
 
+// MARK: - Errors
+
+public enum BacktestError: Error, Sendable, Equatable {
+    /// Bars with `PriceBasis.adjusted` were combined with a real
+    /// `CorporateActionSource`. Each split/distribution would be applied
+    /// twice: once in the price series and once to the position. `symbols`
+    /// lists the symbols with adjusted bars in the configured window,
+    /// sorted by description.
+    case adjustedBarsWithCorporateActions(symbols: [Symbol])
+}
+
+extension BacktestConfig {
+    /// Throws `BacktestError.adjustedBarsWithCorporateActions` if any bar in
+    /// the configured window is `.adjusted` while `corporateActions` is not
+    /// `NoCorporateActions`.
+    func validatePriceBasis(of bars: [Bar]) throws {
+        guard !(corporateActions is NoCorporateActions) else { return }
+        let adjusted = Set(bars.lazy
+            .filter { $0.priceBasis == .adjusted
+                && $0.timestamp >= self.startDate && $0.timestamp <= self.endDate }
+            .map(\.symbol))
+        guard !adjusted.isEmpty else { return }
+        throw BacktestError.adjustedBarsWithCorporateActions(
+            symbols: adjusted.sorted { $0.description < $1.description }
+        )
+    }
+}
+
 // MARK: - Result
 
 public struct BacktestResult: Sendable {
@@ -131,6 +159,8 @@ public actor BacktestEngine {
     }
 
     public func run() async throws -> BacktestResult {
+        try config.validatePriceBasis(of: bars)
+
         let portfolio = Portfolio(
             baseCurrency: config.initialCash.currency,
             initialCash: config.initialCash

@@ -56,11 +56,54 @@ final class AthenaCoreTests: XCTestCase {
             timestamp: Date(timeIntervalSince1970: 1_700_000_000),
             open: 450, high: 452, low: 449, close: 451,
             volume: 1_000_000,
-            adjustmentFactor: nil
+            priceBasis: .adjusted
         )
         let data = try JSONEncoder().encode(bar)
         let decoded = try JSONDecoder().decode(Bar.self, from: data)
         XCTAssertEqual(decoded, bar)
+        XCTAssertEqual(decoded.priceBasis, .adjusted)
+    }
+
+    func testBarPriceBasisDefaultsToRaw() {
+        let bar = Bar(
+            symbol: Symbol("SPY"),
+            timestamp: Date(timeIntervalSince1970: 0),
+            open: 1, high: 1, low: 1, close: 1,
+            volume: 1
+        )
+        XCTAssertEqual(bar.priceBasis, .raw)
+    }
+
+    func testPriceBasisCodableRoundTrip() throws {
+        for basis in [PriceBasis.raw, .adjusted] {
+            let data = try JSONEncoder().encode([basis])
+            XCTAssertEqual(try JSONDecoder().decode([PriceBasis].self, from: data), [basis])
+        }
+        XCTAssertEqual(PriceBasis.raw.rawValue, "raw")
+        XCTAssertEqual(PriceBasis.adjusted.rawValue, "adjusted")
+    }
+
+    /// Bars encoded before `priceBasis` existed (with or without the legacy
+    /// `adjustmentFactor` key) must still decode, as `.raw`.
+    func testLegacyBarJSONDecodesAsRaw() throws {
+        let original = Bar(
+            symbol: Symbol("SPY"),
+            timestamp: Date(timeIntervalSince1970: 1_700_000_000),
+            open: 450, high: 452, low: 449, close: 451,
+            volume: 1_000_000
+        )
+        var object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any]
+        )
+        object.removeValue(forKey: "priceBasis")
+        let withoutKey = try JSONSerialization.data(withJSONObject: object)
+        XCTAssertEqual(try JSONDecoder().decode(Bar.self, from: withoutKey), original)
+
+        object["adjustmentFactor"] = 0.5
+        let withLegacyKey = try JSONSerialization.data(withJSONObject: object)
+        let decoded = try JSONDecoder().decode(Bar.self, from: withLegacyKey)
+        XCTAssertEqual(decoded, original)
+        XCTAssertEqual(decoded.priceBasis, .raw)
     }
 
     // MARK: - Order / Fill

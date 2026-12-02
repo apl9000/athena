@@ -191,4 +191,59 @@ final class SweepTests: XCTestCase {
             XCTAssertEqual(a.backtest?.finalEquity.amount, b.backtest?.finalEquity.amount)
         }
     }
+
+    // MARK: - PriceBasis conflict (apl9000/hq#847)
+
+    private struct DividendEverywhere: CorporateActionSource {
+        func actions(for symbol: Symbol, on date: Date) async -> [CorporateActionEvent] {
+            [CorporateActionEvent(symbol: symbol, exDate: date,
+                                  action: .cashDividend(perShare: .usd(1)))]
+        }
+    }
+
+    private func adjustedBars(_ count: Int) -> [Bar] {
+        bars(count).map {
+            Bar(symbol: $0.symbol, timestamp: $0.timestamp,
+                open: $0.open, high: $0.high, low: $0.low, close: $0.close,
+                volume: $0.volume, priceBasis: .adjusted)
+        }
+    }
+
+    func testEventDrivenRunnerRejectsAdjustedBarsWithCorporateActions() async throws {
+        let bs = adjustedBars(5)
+        let config = BacktestConfig(
+            startDate: bs.first!.timestamp, endDate: bs.last!.timestamp,
+            initialCash: .usd(1_000), corporateActions: DividendEverywhere()
+        )
+        do {
+            _ = try await EventDrivenRunner().run(
+                strategy: BuyOnceStrategy(symbol: Symbol("X"), quantity: 1),
+                bars: bs, config: config
+            )
+            XCTFail("Expected adjustedBarsWithCorporateActions")
+        } catch let error as BacktestError {
+            XCTAssertEqual(error, .adjustedBarsWithCorporateActions(symbols: [Symbol("X")]))
+        }
+    }
+
+    func testSweepSurfacesPriceBasisConflictAsPerCellFailure() async {
+        let bs = adjustedBars(5)
+        let space = ParameterSpace.grid([.ints("qty", [1, 2])])
+        let factory = ClosureStrategyFactory { params in
+            BuyOnceStrategy(symbol: Symbol("X"), quantity: Decimal(params.int("qty") ?? 0))
+        }
+        let config = BacktestConfig(
+            startDate: bs.first!.timestamp, endDate: bs.last!.timestamp,
+            initialCash: .usd(1_000), corporateActions: DividendEverywhere()
+        )
+        let results = await Sweep(factory: factory, bars: bs, config: config, space: space).run()
+        XCTAssertEqual(results.count, 2)
+        for r in results {
+            guard case .failure(let error) = r.outcome else {
+                XCTFail("expected failure for \(r.params)"); continue
+            }
+            XCTAssertTrue(error.message.contains("adjustedBarsWithCorporateActions"),
+                          error.message)
+        }
+    }
 }

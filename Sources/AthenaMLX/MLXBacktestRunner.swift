@@ -29,6 +29,13 @@ import AthenaSweep
 ///   `taxRegime` is not ``NoTaxes`` (e.g. ``USWashSale``,
 ///   ``CanadianACB``) always falls back to ``EventDrivenRunner``.
 ///
+/// ## Adjusted bars and corporate actions
+/// `.adjusted` bars combined with a non-``NoCorporateActions`` source are
+/// never fast-path eligible (condition 3), so they always reach
+/// ``EventDrivenRunner``, which throws
+/// ``BacktestError/adjustedBarsWithCorporateActions(symbols:)`` before any
+/// simulation. The error is therefore identical on both runners.
+///
 /// ## v0.5 fast path
 /// For eligible cells, `MLXBacktestRunner` calls
 /// ``VectorizableStrategy/signals(for:)`` to obtain a per-bar long/flat

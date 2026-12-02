@@ -9,8 +9,11 @@ import Foundation
 /// and the holder's position quantity, cost basis, and cash are updated when
 /// the action fires. This matches what a live trading account experiences.
 ///
-/// Strategies that prefer pre-adjusted prices can simply omit a
-/// `CorporateActionSource` from the engine and use adjusted-close data.
+/// Strategies that prefer pre-adjusted prices must load them with
+/// `priceBasis: .adjusted` (e.g. `CSVDataSource(prices: .adjusted)`) and run
+/// with `NoCorporateActions`. Combining `.adjusted` bars with any other
+/// source would apply each split/distribution twice, so the backtest
+/// runners reject it with `BacktestError.adjustedBarsWithCorporateActions`.
 public enum CorporateAction: Sendable, Hashable {
     /// Stock split. `ratio` is the new-shares-for-one ratio:
     ///   - 4-for-1 split → ratio = 4 (each share becomes 4)
