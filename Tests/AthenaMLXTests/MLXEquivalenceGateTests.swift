@@ -1,6 +1,7 @@
 import XCTest
 import AthenaCore
 import AthenaBacktest
+import AthenaBrokers
 import AthenaSweep
 @testable import AthenaMLX
 
@@ -8,19 +9,22 @@ import AthenaSweep
 //
 // What "equivalence" means once the vectorized fast path is active
 // ────────────────────────────────────────────────────────────────
-// The two runners intentionally differ in position sizing: the
-// `VectorizableStrategy` contract is "fully in" (the simulator buys
-// floor(availableCash / fillPrice) shares at the next open), while an
-// event-driven strategy cannot know the next bar's open at order-submission
-// time and therefore cannot reproduce that quantity exactly. Equity-level
-// metrics are consequently NOT comparable across runners.
+// The `VectorizableStrategy` contract is "fully in": the simulator buys
+// floor(availableCash / fillPrice) shares at the next open. A live
+// event-driven strategy cannot know the next bar's open when it submits the
+// order. This test fixture is given the next open from the same seeded bars
+// and sizes its buys the same way, so the two runners are expected to agree
+// on equity as well as fills (apl9000/hq#856).
 //
-// The gate therefore asserts two things:
-// 1. Cross-runner *fill structure* equivalence — both runners must produce
-//    the same number of fills, on the same bars, on the same sides, at the
-//    same prices. This proves the vectorized signal → fill translation
-//    matches the event-driven engine's timing and pricing semantics.
-// 2. Vectorized *metrics* against golden values captured from the seeded,
+// The gate asserts three things:
+// 1. Cross-runner *fill* equivalence: both runners must produce the same
+//    number of fills, on the same bars, on the same sides, at the same
+//    prices and quantities. This proves the vectorized signal → fill
+//    translation matches the event-driven engine's timing and pricing.
+// 2. Cross-runner *equity* equivalence: the event-driven portfolio must
+//    reach the same total return, final equity and Sharpe. This catches an
+//    event-driven equity curve that stays flat even though it has fills.
+// 3. Vectorized *metrics* against golden values captured from the seeded,
 //    deterministic canonical fixture. This is the drift net that catches
 //    numerical changes when MLX tensor ops replace the Swift loops.
 
@@ -35,7 +39,7 @@ private let EquityTolerance: Double = 0.01
 
 /// Long/flat SMA-crossover strategy for the equivalence gate.
 ///
-/// Goes long (buys 100 shares) when the fast SMA exceeds the slow SMA, and
+/// Goes long (all-in) when the fast SMA exceeds the slow SMA, and
 /// goes flat (sells the entire position) when fast SMA falls back to or below
 /// the slow SMA.
 ///
@@ -45,14 +49,19 @@ private let EquityTolerance: Double = 0.01
 /// is the event-driven equivalent used by `EventDrivenRunner` (and by
 /// `MLXBacktestRunner` while the fast path is still in delegation mode).
 ///
-/// The event-driven path trades a fixed 100 shares per buy; the vectorized
-/// path trades all-in per the ``VectorizableStrategy`` contract. Sizing
-/// therefore differs by design — the gate compares fill structure (count,
-/// timing, side, price), not equity, across runners.
+/// Both paths trade all-in. The event-driven path reads the next bar's open
+/// from `nextOpen`, which is fixture-only look-ahead used for sizing. It does
+/// not affect signals. It lets the gate compare equity across runners.
 private struct SMALongFlatFixture: Strategy, VectorizableStrategy {
     let symbol: Symbol
     let fastPeriod: Int
     let slowPeriod: Int
+    /// Next bar's open, keyed by the current bar's timestamp. The final bar
+    /// has no entry: the vectorized path never fills a transition there.
+    let nextOpen: [Date: Decimal]
+    /// Must match `BacktestConfig.slippage` (the default) so the estimated
+    /// fill price equals the broker's actual fill price.
+    let slippage = FixedBpsSlippage()
 
     // MARK: VectorizableStrategy
 
@@ -85,7 +94,8 @@ private struct SMALongFlatFixture: Strategy, VectorizableStrategy {
 
     /// Event-driven execution: mirrors the vectorized signal using the indicator cache.
     ///
-    /// - Buys 100 shares on a long signal when the position is flat.
+    /// - Buys floor(cash / nextFillPrice) shares on a long signal when flat,
+    ///   matching the vectorized simulator's all-in quantity.
     /// - Sells the entire position on a flat signal when the position is long.
     /// - Does nothing during warm-up (SMAs return nil).
     func onBar(_ bar: Bar, context: StrategyContext) async throws {
@@ -96,9 +106,15 @@ private struct SMALongFlatFixture: Strategy, VectorizableStrategy {
         else { return }
         let qty = await context.portfolio.position(for: symbol)?.quantity ?? 0
         if fastMA > slowMA, qty == 0 {
-            // Buy 100 shares — fixed quantity matches the vectorized fill
-            // simulator's per-trade unit once the fast path is active.
-            _ = try? await context.buy(symbol, quantity: 100)
+            guard let open = nextOpen[bar.timestamp] else { return }
+            let probe = Order(symbol: symbol, side: .buy, quantity: 1, createdAt: bar.timestamp)
+            let fillPrice = slippage.fillPrice(referencePrice: open, order: probe, bar: bar)
+            let cash = await context.portfolio.cashBalance(in: .usd).amount
+            var shares = Decimal()
+            var raw = cash / fillPrice
+            NSDecimalRound(&shares, &raw, 0, .down)
+            guard shares >= 1 else { return }
+            _ = try? await context.buy(symbol, quantity: shares)
         } else if fastMA <= slowMA, qty > 0 {
             _ = try? await context.sell(symbol, quantity: qty)
         }
@@ -151,13 +167,17 @@ private let canonicalGrid = ParameterSpace.grid([
     .ints("slow", [20, 50]),
 ])
 
-private func makeEquivalenceFactory(symbol: Symbol) -> ClosureStrategyFactory {
+private func makeEquivalenceFactory(symbol: Symbol, bars: [Bar]) -> ClosureStrategyFactory {
     let sym = symbol
+    let nextOpen = Dictionary(
+        uniqueKeysWithValues: zip(bars, bars.dropFirst()).map { ($0.timestamp, $1.open) }
+    )
     return ClosureStrategyFactory { params -> any Strategy in
         SMALongFlatFixture(
             symbol: sym,
             fastPeriod: params.int("fast") ?? 5,
-            slowPeriod: params.int("slow") ?? 20
+            slowPeriod: params.int("slow") ?? 20,
+            nextOpen: nextOpen
         )
     }
 }
@@ -201,10 +221,12 @@ private let goldenCells: [GoldenCell] = [
 /// canonical long/flat `VectorizableStrategy` fixture.
 ///
 /// ## What this tests
-/// - **Cross-runner fill structure**: both runners must produce the same
-///   number of fills per cell, on the same bars, same sides, same prices.
-///   Position *sizing* intentionally differs (see `EquivalenceTolerance`
-///   note above), so equity metrics are not compared across runners.
+/// - **Cross-runner fills**: both runners must produce the same number of
+///   fills per cell, on the same bars, same sides, same prices and
+///   quantities.
+/// - **Cross-runner equity**: total return, final equity and Sharpe must
+///   match, and the event-driven equity curve must not be flat when it has
+///   fills and the vectorized path has a non-zero return.
 /// - **Vectorized metrics vs goldens**: total return, max drawdown, Sharpe,
 ///   final equity, and fill count per cell, pinned to values captured from
 ///   the deterministic fixture. This catches numerical drift when MLX tensor
@@ -217,7 +239,7 @@ final class MLXEquivalenceGateTests: XCTestCase {
         let sym = Symbol("EQ")
         let bars = makeEquivalenceBars(symbol: sym)
         let config = makeEquivalenceConfig(bars: bars)
-        let factory = makeEquivalenceFactory(symbol: sym)
+        let factory = makeEquivalenceFactory(symbol: sym, bars: bars)
 
         let mlxResults = await Sweep(
             factory: factory, runner: MLXBacktestRunner(),
@@ -266,7 +288,48 @@ final class MLXEquivalenceGateTests: XCTestCase {
                     accuracy: EquivalenceTolerance,
                     "Cell \(i) fill \(j): price mismatch across runners"
                 )
+                XCTAssertEqual(
+                    mf.quantity, ef.quantity,
+                    "Cell \(i) fill \(j): quantity mismatch across runners"
+                )
             }
+
+            // ── Cross-runner equity (apl9000/hq#856) ────────────────────
+            // Regression guard: fills that the vectorized path turns into a
+            // non-zero return must also move the event-driven equity curve.
+            if !edBT.fills.isEmpty, mlxBT.totalReturn != 0 {
+                let edValues = Set(edBT.snapshots.map(\.totalValue.amount))
+                XCTAssertGreaterThan(
+                    edValues.count, 1,
+                    "Cell \(i) [\(mlx.params)]: event-driven equity curve is flat despite "
+                    + "\(edBT.fills.count) fills and vectorized totalReturn \(mlxBT.totalReturn)"
+                )
+                XCTAssertNotEqual(
+                    edBT.totalReturn, 0,
+                    "Cell \(i) [\(mlx.params)]: event-driven totalReturn is 0 despite fills"
+                )
+                XCTAssertNotNil(
+                    edBT.sharpe,
+                    "Cell \(i) [\(mlx.params)]: event-driven sharpe is nil (zero variance)"
+                )
+            }
+            XCTAssertEqual(
+                NSDecimalNumber(decimal: edBT.totalReturn).doubleValue,
+                NSDecimalNumber(decimal: mlxBT.totalReturn).doubleValue,
+                accuracy: EquivalenceTolerance,
+                "Cell \(i) [\(mlx.params)]: totalReturn mismatch across runners"
+            )
+            XCTAssertEqual(
+                NSDecimalNumber(decimal: edBT.finalEquity.amount).doubleValue,
+                NSDecimalNumber(decimal: mlxBT.finalEquity.amount).doubleValue,
+                accuracy: EquityTolerance,
+                "Cell \(i) [\(mlx.params)]: finalEquity mismatch across runners"
+            )
+            assertSharpeEqual(
+                edBT.sharpe, mlxBT.sharpe,
+                accuracy: EquivalenceTolerance,
+                "Cell \(i) [\(mlx.params)]: sharpe mismatch across runners"
+            )
 
             // ── Vectorized metrics vs goldens ────────────────────────────
             let golden = goldenCells[i]
@@ -314,7 +377,7 @@ final class MLXEquivalenceGateTests: XCTestCase {
         let sym = Symbol("EQ")
         let bars = makeEquivalenceBars(symbol: sym)
         let config = makeEquivalenceConfig(bars: bars)
-        let factory = makeEquivalenceFactory(symbol: sym)
+        let factory = makeEquivalenceFactory(symbol: sym, bars: bars)
 
         let mlxResults = await Sweep(
             factory: factory, runner: MLXBacktestRunner(),
@@ -351,7 +414,7 @@ final class MLXEquivalenceGateTests: XCTestCase {
         let sym = Symbol("EQ")
         let bars = makeEquivalenceBars(symbol: sym)
         let config = makeEquivalenceConfig(bars: bars)
-        let factory = makeEquivalenceFactory(symbol: sym)
+        let factory = makeEquivalenceFactory(symbol: sym, bars: bars)
 
         let results = await Sweep(
             factory: factory, runner: MLXBacktestRunner(),
