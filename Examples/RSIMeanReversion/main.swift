@@ -75,7 +75,7 @@ struct ExampleRunner {
         Final equity:    \(result.finalEquity.amount) \(result.finalEquity.currency.rawValue)
         Total return:    \(pct(result.totalReturn))
         Max drawdown:    \(pct(result.maxDrawdown))
-        Sharpe (annual): \(String(format: "%.2f", result.sharpe))
+        Sharpe (annual): \(result.sharpe.map { String(format: "%.2f", $0) } ?? "n/a")
         Fills:           \(result.fills.count)
         Snapshots:       \(result.snapshots.count)
         ─────────────────────────────────────

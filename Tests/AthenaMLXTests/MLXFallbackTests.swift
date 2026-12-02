@@ -177,7 +177,7 @@ final class MLXFallbackNonVectorizableTests: XCTestCase {
             bars: bars, config: config
         )
 
-        XCTAssertEqual(
+        assertSharpeEqual(
             mlxResult.sharpe, edResult.sharpe,
             accuracy: kSharpeMatchTolerance,
             "Sharpe must match within \(kSharpeMatchTolerance): non-VectorizableStrategy falls back to EventDrivenRunner"
@@ -354,7 +354,7 @@ final class MLXFallbackTaxRegimeTests: XCTestCase {
             bars: bars, config: config
         )
 
-        XCTAssertEqual(
+        assertSharpeEqual(
             mlxResult.sharpe, edResult.sharpe,
             accuracy: kSharpeMatchTolerance,
             "Sharpe must match: USWashSale regime forces fallback to EventDrivenRunner"
