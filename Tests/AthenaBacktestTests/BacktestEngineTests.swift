@@ -424,6 +424,114 @@ private struct BuyOnceSellOnceStrategy: Strategy {
     }
 }
 
+// MARK: - PriceBasis conflict check (apl9000/hq#847)
+
+/// Records whether the engine started simulating.
+private actor StartedFlag {
+    var started = false
+    func mark() { started = true }
+}
+
+private struct RecordingStrategy: Strategy {
+    let flag = StartedFlag()
+    func onStart(context: StrategyContext) async throws { await flag.mark() }
+    func onBar(_ bar: Bar, context: StrategyContext) async throws {
+        await flag.mark()
+    }
+}
+
+private struct DividendEverywhere: CorporateActionSource {
+    func actions(for symbol: Symbol, on date: Date) async -> [CorporateActionEvent] {
+        [CorporateActionEvent(symbol: symbol, exDate: date,
+                              action: .cashDividend(perShare: .usd(1)))]
+    }
+}
+
+final class PriceBasisConflictTests: XCTestCase {
+
+    private let start = Date(timeIntervalSince1970: 1_700_000_000)
+
+    private func bar(_ ticker: String, day: Int, basis: PriceBasis) -> Bar {
+        Bar(symbol: Symbol(ticker),
+            timestamp: start.addingTimeInterval(Double(day) * 86_400),
+            open: 100, high: 101, low: 99, close: 100,
+            volume: 1_000, priceBasis: basis)
+    }
+
+    private func config(
+        days: ClosedRange<Int> = 0...4,
+        actions: any CorporateActionSource
+    ) -> BacktestConfig {
+        BacktestConfig(
+            startDate: start.addingTimeInterval(Double(days.lowerBound) * 86_400),
+            endDate: start.addingTimeInterval(Double(days.upperBound) * 86_400),
+            initialCash: .usd(10_000),
+            commission: FreeCommission(currency: .usd),
+            slippage: NoSlippage(),
+            corporateActions: actions
+        )
+    }
+
+    func testAdjustedBarsWithRealSourceThrowsBeforeSimulation() async throws {
+        let bars = [
+            bar("ZZZ", day: 0, basis: .adjusted),
+            bar("AAA", day: 1, basis: .adjusted),
+            bar("ZZZ", day: 2, basis: .adjusted),
+            bar("MMM", day: 3, basis: .raw),
+        ]
+        let strategy = RecordingStrategy()
+        let engine = BacktestEngine(
+            config: config(actions: DividendEverywhere()), strategy: strategy, bars: bars
+        )
+        do {
+            _ = try await engine.run()
+            XCTFail("Expected adjustedBarsWithCorporateActions")
+        } catch let error as BacktestError {
+            XCTAssertEqual(
+                error,
+                .adjustedBarsWithCorporateActions(symbols: [Symbol("AAA"), Symbol("ZZZ")])
+            )
+        }
+        let started = await strategy.flag.started
+        XCTAssertFalse(started, "conflict must be detected before any simulation")
+    }
+
+    func testAdjustedBarsOutsideWindowAreIgnored() async throws {
+        let bars = [
+            bar("SYN", day: 0, basis: .adjusted),   // outside window
+            bar("SYN", day: 1, basis: .raw),
+            bar("SYN", day: 2, basis: .raw),
+            bar("SYN", day: 9, basis: .adjusted),   // outside window
+        ]
+        let engine = BacktestEngine(
+            config: config(days: 1...2, actions: DividendEverywhere()),
+            strategy: RecordingStrategy(), bars: bars
+        )
+        let result = try await engine.run()
+        XCTAssertEqual(result.snapshots.count, 2)
+    }
+
+    func testAdjustedBarsWithNoCorporateActionsRuns() async throws {
+        let bars = (0..<5).map { bar("SYN", day: $0, basis: .adjusted) }
+        let engine = BacktestEngine(
+            config: config(actions: NoCorporateActions()),
+            strategy: RecordingStrategy(), bars: bars
+        )
+        let result = try await engine.run()
+        XCTAssertEqual(result.snapshots.count, 5)
+    }
+
+    func testRawBarsWithRealSourceRuns() async throws {
+        let bars = (0..<5).map { bar("SYN", day: $0, basis: .raw) }
+        let engine = BacktestEngine(
+            config: config(actions: DividendEverywhere()),
+            strategy: RecordingStrategy(), bars: bars
+        )
+        let result = try await engine.run()
+        XCTAssertEqual(result.snapshots.count, 5)
+    }
+}
+
 // MARK: - Reporting metrics (drawdownDuration, roundTripCount, correlation)
 
 final class BacktestResultReportingMetricsTests: XCTestCase {

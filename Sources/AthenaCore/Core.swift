@@ -64,6 +64,15 @@ public enum Side: String, Sendable, Codable {
 
 // MARK: - Bar
 
+/// Whether a bar's OHLC prices are as-traded or back-adjusted for splits/dividends.
+public enum PriceBasis: String, Sendable, Codable, Hashable {
+    /// As published on the day. Use with a `CorporateActionSource` for total return.
+    case raw
+    /// Back-adjusted for splits and distributions (e.g. scaled by Adj Close / Close).
+    /// Must NOT be combined with a non-`NoCorporateActions` source.
+    case adjusted
+}
+
 public struct Bar: Sendable, Codable, Hashable {
     public let symbol: Symbol
     public let timestamp: Date
@@ -72,15 +81,16 @@ public struct Bar: Sendable, Codable, Hashable {
     public let low: Decimal
     public let close: Decimal
     public let volume: Int
-    /// Nil if the bar is already split/dividend adjusted.
-    public let adjustmentFactor: Decimal?
+    /// Whether the OHLC prices are as-traded (`.raw`, the default) or
+    /// back-adjusted for splits and distributions (`.adjusted`).
+    public let priceBasis: PriceBasis
 
     public init(
         symbol: Symbol,
         timestamp: Date,
         open: Decimal, high: Decimal, low: Decimal, close: Decimal,
         volume: Int,
-        adjustmentFactor: Decimal? = nil
+        priceBasis: PriceBasis = .raw
     ) {
         self.symbol = symbol
         self.timestamp = timestamp
@@ -89,7 +99,27 @@ public struct Bar: Sendable, Codable, Hashable {
         self.low = low
         self.close = close
         self.volume = volume
-        self.adjustmentFactor = adjustmentFactor
+        self.priceBasis = priceBasis
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case symbol, timestamp, open, high, low, close, volume, priceBasis
+    }
+
+    /// Decodes bars encoded before `priceBasis` existed as `.raw`. A legacy
+    /// `adjustmentFactor` key is ignored.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            symbol: try c.decode(Symbol.self, forKey: .symbol),
+            timestamp: try c.decode(Date.self, forKey: .timestamp),
+            open: try c.decode(Decimal.self, forKey: .open),
+            high: try c.decode(Decimal.self, forKey: .high),
+            low: try c.decode(Decimal.self, forKey: .low),
+            close: try c.decode(Decimal.self, forKey: .close),
+            volume: try c.decode(Int.self, forKey: .volume),
+            priceBasis: try c.decodeIfPresent(PriceBasis.self, forKey: .priceBasis) ?? .raw
+        )
     }
 }
 

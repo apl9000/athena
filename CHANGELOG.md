@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
+- **AthenaCore**: `Bar.adjustmentFactor` is removed in favour of
+  `Bar.priceBasis: PriceBasis` (`.raw` | `.adjusted`, default `.raw`).
+  The old field was never read and its doc comment contradicted its
+  default (apl9000/hq#847).
+
+  Migration:
+  - `Bar(..., adjustmentFactor: nil)` → drop the argument (bars default to `.raw`).
+  - Bars that hold split/dividend-adjusted prices →
+    `Bar(..., priceBasis: .adjusted)`.
+  - Previously encoded `Bar` JSON still decodes. A missing `priceBasis`
+    becomes `.raw`, and a legacy `adjustmentFactor` key is ignored.
+- **AthenaBacktest**: `BacktestEngine.run()` (and therefore
+  `EventDrivenRunner` and `MLXBacktestRunner`) now throws
+  `BacktestError.adjustedBarsWithCorporateActions(symbols:)` before any
+  simulation when any bar in the configured window is `.adjusted` and
+  `config.corporateActions` is not `NoCorporateActions`. Before this change,
+  each split or distribution was applied twice. In a `Sweep`, the error
+  appears as a per-cell `.failure`. Migration: run adjusted data with
+  `NoCorporateActions`, or switch to raw bars plus a `CorporateActionSource`.
 - **AthenaBacktest**: `BacktestResult.sharpe` is now `Double?`. It returns
   `nil` when the ratio is undefined instead of `0`. Undefined means fewer
   than 3 snapshots, fewer than 2 valid period returns (periods whose prior
@@ -24,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **AthenaCore**: `PriceBasis` enum.
+- **AthenaData**: `CSVDataSource(prices:)`. With `.adjusted`, each row is
+  scaled by `Adj Close / Close` and the source emits `.adjusted` bars; the
+  file must have an `Adj Close` column. New
+  `DataSourceError.missingColumn(String)`.
 - **AthenaBacktest**: `BacktestResult.sharpe(riskFreeRate:periodsPerYear:)`.
   It takes an annual risk-free rate, applied per period as
   `riskFreeRate / periodsPerYear`, and an annualization factor (252 daily,
@@ -37,6 +61,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   open positions excluded) and `correlation(to:)` (Pearson correlation of
   simple period returns on timestamp-joined snapshots; `nil` with fewer than
   3 overlapping returns or zero variance). (apl9000/hq#851)
+
+### Fixed
+
+- **AthenaData**: `CSVDataSource` now reads columns by header name
+  (case-insensitive, any order), so the 7-column Yahoo Finance export
+  (`Date,Open,High,Low,Close,Adj Close,Volume`) loads instead of throwing
+  `malformedRow`. 6-column files behave exactly as before.
 
 ## [0.5.0] - 2026-10-15
 
