@@ -423,3 +423,182 @@ private struct BuyOnceSellOnceStrategy: Strategy {
         }
     }
 }
+
+// MARK: - Reporting metrics (drawdownDuration, roundTripCount, correlation)
+
+final class BacktestResultReportingMetricsTests: XCTestCase {
+
+    private func snap(_ value: Decimal, ts: TimeInterval) -> PortfolioSnapshot {
+        PortfolioSnapshot(
+            timestamp: Date(timeIntervalSince1970: ts),
+            totalValue: Money(value, .usd),
+            cash: [.usd: value],
+            positions: [:]
+        )
+    }
+
+    private func result(_ points: [(TimeInterval, Decimal)]) -> BacktestResult {
+        BacktestResult(
+            initialEquity: .usd(100), finalEquity: .usd(100),
+            snapshots: points.map { snap($0.1, ts: $0.0) }, fills: []
+        )
+    }
+
+    private func fill(_ symbol: String, _ side: Side, _ qty: Decimal, at ts: TimeInterval) -> Fill {
+        Fill(
+            orderId: UUID(), symbol: Symbol(symbol), side: side, quantity: qty,
+            price: 1, commission: .usd(0), slippageBps: 0,
+            filledAt: Date(timeIntervalSince1970: ts)
+        )
+    }
+
+    private func result(fills: [Fill]) -> BacktestResult {
+        BacktestResult(initialEquity: .usd(100), finalEquity: .usd(100),
+                       snapshots: [], fills: fills)
+    }
+
+    // MARK: drawdownDuration / currentDrawdownDuration
+
+    func testDrawdownDurationEmptyAndSingleSnapshotAreZero() {
+        XCTAssertEqual(result([]).drawdownDuration, 0)
+        XCTAssertEqual(result([]).currentDrawdownDuration, 0)
+        XCTAssertEqual(result([(0, 100)]).drawdownDuration, 0)
+        XCTAssertEqual(result([(0, 100)]).currentDrawdownDuration, 0)
+    }
+
+    func testDrawdownDurationNoDrawdownIsZero() {
+        let r = result([(0, 100), (10, 110), (20, 120)])
+        XCTAssertEqual(r.drawdownDuration, 0)
+        XCTAssertEqual(r.currentDrawdownDuration, 0)
+    }
+
+    func testDrawdownDurationRecovered() {
+        // Peak 100@0 recovered at 30 (30s underwater). New peak 110@40,
+        // still underwater at the last snapshot 50 (10s).
+        let r = result([(0, 100), (10, 90), (20, 95), (30, 100), (40, 110), (50, 105)])
+        XCTAssertEqual(r.drawdownDuration, 30)
+        XCTAssertEqual(r.currentDrawdownDuration, 10)
+    }
+
+    func testDrawdownDurationRecoveryAtExactlyPeakEndsDrawdown() {
+        // 100@0 -> 90@5 -> 100@15 (>= peak, recovered after 15s) -> 100@20 (at peak).
+        let r = result([(0, 100), (5, 90), (15, 100), (20, 100)])
+        XCTAssertEqual(r.drawdownDuration, 15)
+        XCTAssertEqual(r.currentDrawdownDuration, 0)
+    }
+
+    func testDrawdownDurationNeverRecoveredCountsToLastSnapshot() {
+        // Peak 120@10, never regained; open drawdown runs to 30 => 20s.
+        let r = result([(0, 100), (10, 120), (20, 90), (30, 100)])
+        XCTAssertEqual(r.drawdownDuration, 20)
+        XCTAssertEqual(r.currentDrawdownDuration, 20)
+    }
+
+    func testDrawdownDurationOpenDrawdownShorterThanEarlierOne() {
+        // Recovered 40s drawdown (0 -> 40) beats the open 5s one (50 -> 55).
+        let r = result([(0, 100), (20, 80), (40, 101), (50, 102), (55, 99)])
+        XCTAssertEqual(r.drawdownDuration, 40)
+        XCTAssertEqual(r.currentDrawdownDuration, 5)
+    }
+
+    // MARK: roundTripCount
+
+    func testRoundTripCountEmptyIsZero() {
+        XCTAssertEqual(result(fills: []).roundTripCount, 0)
+    }
+
+    func testRoundTripCountScaleInAndPartialExits() {
+        // +10, +5 (scale-in), -7 (partial), -8 (flat) => 1 round trip.
+        let r = result(fills: [
+            fill("A", .buy, 10, at: 1), fill("A", .buy, 5, at: 2),
+            fill("A", .sell, 7, at: 3), fill("A", .sell, 8, at: 4),
+        ])
+        XCTAssertEqual(r.roundTripCount, 1)
+    }
+
+    func testRoundTripCountFlipThroughZero() {
+        // +10, -15 (flip: closes 1 round trip, opens short 5), +5 (flat) => 2.
+        let r = result(fills: [
+            fill("A", .buy, 10, at: 1), fill("A", .sell, 15, at: 2),
+            fill("A", .buy, 5, at: 3),
+        ])
+        XCTAssertEqual(r.roundTripCount, 2)
+    }
+
+    func testRoundTripCountOpenPositionAtEndNotCounted() {
+        let r = result(fills: [
+            fill("A", .buy, 10, at: 1), fill("A", .sell, 4, at: 2),
+        ])
+        XCTAssertEqual(r.roundTripCount, 0)
+    }
+
+    func testRoundTripCountMultipleSymbolsProcessedInFilledAtOrder() {
+        // Fills deliberately out of order in the array.
+        // A: +10@1, +5@2, -7@3, -8@4 (RT 1), +10@5, -15@6 (RT 2), +5@7 (RT 3)
+        // B: +3@2, -3@8 (RT 4)
+        // C: +4@9 (open, not counted)
+        let r = result(fills: [
+            fill("A", .buy, 5, at: 7),
+            fill("B", .sell, 3, at: 8),
+            fill("A", .sell, 8, at: 4),
+            fill("A", .buy, 10, at: 1),
+            fill("C", .buy, 4, at: 9),
+            fill("A", .sell, 15, at: 6),
+            fill("B", .buy, 3, at: 2),
+            fill("A", .sell, 7, at: 3),
+            fill("A", .buy, 10, at: 5),
+            fill("A", .buy, 5, at: 2),
+        ])
+        XCTAssertEqual(r.roundTripCount, 4)
+    }
+
+    // MARK: correlation(to:)
+
+    func testCorrelationIdenticalSeriesIsOne() throws {
+        let a = result([(0, 100), (1, 110), (2, 99), (3, 120), (4, 115)])
+        let c = try XCTUnwrap(a.correlation(to: a))
+        XCTAssertEqual(c, 1.0, accuracy: 1e-12)
+    }
+
+    func testCorrelationNegatedReturnsIsMinusOne() throws {
+        // Returns A: +10%, -5%, +20%, -10%; B: the negation.
+        let a = result([(0, 100), (1, 110), (2, Decimal(string: "104.5")!),
+                        (3, Decimal(string: "125.4")!), (4, Decimal(string: "112.86")!)])
+        let b = result([(0, 100), (1, 90), (2, Decimal(string: "94.5")!),
+                        (3, Decimal(string: "75.6")!), (4, Decimal(string: "83.16")!)])
+        let c = try XCTUnwrap(a.correlation(to: b))
+        XCTAssertEqual(c, -1.0, accuracy: 1e-12)
+    }
+
+    func testCorrelationJoinsOnlyIdenticalTimestamps() throws {
+        // Joined timestamps: 0, 2, 3, 4, 5. A@1 and B@7 are dropped.
+        // Joined returns A: [+.1, -.1, +.1, +.1]; B: [+.1, +.1, -.1, +.1].
+        // Deviations from mean .05: A [.05,-.15,.05,.05], B [.05,.05,-.15,.05]
+        // cov ∝ -0.01, var ∝ 0.03 each => r = -1/3.
+        let a = result([(0, 100), (1, 500), (2, 110), (3, 99),
+                        (4, Decimal(string: "108.9")!), (5, Decimal(string: "119.79")!)])
+        let b = result([(0, 100), (2, 110), (3, 121),
+                        (4, Decimal(string: "108.9")!), (5, Decimal(string: "119.79")!), (7, 10)])
+        let c = try XCTUnwrap(a.correlation(to: b))
+        XCTAssertEqual(c, -1.0 / 3.0, accuracy: 1e-12)
+        let reverse = try XCTUnwrap(b.correlation(to: a))
+        XCTAssertEqual(reverse, -1.0 / 3.0, accuracy: 1e-12)
+    }
+
+    func testCorrelationNilWithFewerThanThreeOverlappingReturns() {
+        let a = result([(0, 100), (1, 110), (2, 99), (3, 120)])
+        let b = result([(1, 100), (2, 105), (3, 95), (4, 130)])
+        // Overlap at 1, 2, 3 => only 2 returns.
+        XCTAssertNil(a.correlation(to: b))
+        XCTAssertNil(result([]).correlation(to: a))
+        // No overlap at all.
+        XCTAssertNil(a.correlation(to: result([(10, 1), (11, 2), (12, 3), (13, 4)])))
+    }
+
+    func testCorrelationNilWhenEitherSeriesHasZeroVariance() {
+        let a = result([(0, 100), (1, 110), (2, 99), (3, 120)])
+        let flat = result([(0, 100), (1, 100), (2, 100), (3, 100)])
+        XCTAssertNil(a.correlation(to: flat))
+        XCTAssertNil(flat.correlation(to: a))
+    }
+}
