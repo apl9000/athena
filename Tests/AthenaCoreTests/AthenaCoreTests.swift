@@ -246,6 +246,26 @@ final class AthenaCoreTests: XCTestCase {
         XCTAssertEqual(equity.amount, 1050)
     }
 
+    /// Regression (apl9000/hq#856): `FreeCommission()` defaults to CAD. A new
+    /// position must take the portfolio's base currency, not the commission's
+    /// currency. Otherwise a USD portfolio books cash and position in CAD and
+    /// the equity curve stays flat.
+    func testPortfolioNewPositionUsesBaseCurrencyNotCommissionCurrency() async {
+        let portfolio = Portfolio(baseCurrency: .usd, initialCash: .usd(1000))
+        let s = Symbol("SPY")
+        await portfolio.apply(Fill(
+            orderId: UUID(), symbol: s, side: .buy,
+            quantity: 5, price: 100,
+            commission: .cad(0), slippageBps: 0, filledAt: Date()
+        ))
+        let pos = await portfolio.position(for: s)
+        XCTAssertEqual(pos?.currency, .usd)
+        let cash = await portfolio.cashBalance(in: .usd)
+        XCTAssertEqual(cash.amount, 500)
+        let equity = await portfolio.equity(marks: [s: 110])
+        XCTAssertEqual(equity.amount, 1050) // 500 cash + 5*110
+    }
+
     func testPortfolioEquityIgnoresMissingMarks() async {
         let portfolio = Portfolio(baseCurrency: .usd, initialCash: .usd(1000))
         let s = Symbol("SPY")

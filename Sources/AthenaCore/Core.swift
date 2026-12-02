@@ -297,7 +297,11 @@ public actor Portfolio {
     /// is opened. Returns an empty array for `NoTaxes` or buy fills.
     @discardableResult
     public func apply(_ fill: Fill, taxRegime: any TaxRegime = NoTaxes()) -> [Disposition] {
-        let positionCurrency = positions[fill.symbol]?.currency ?? fill.commission.currency
+        // v0.1 is single-currency: a new position trades in the base currency.
+        // Don't infer it from the commission currency. `FreeCommission()`
+        // defaults to CAD, which would book a USD portfolio's cash and
+        // position outside the equity calculation (apl9000/hq#856).
+        let positionCurrency = positions[fill.symbol]?.currency ?? baseCurrency
         let notional = fill.quantity * fill.price
 
         // Cash leg
