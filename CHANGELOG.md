@@ -28,6 +28,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each split or distribution was applied twice. In a `Sweep`, the error
   appears as a per-cell `.failure`. Migration: run adjusted data with
   `NoCorporateActions`, or switch to raw bars plus a `CorporateActionSource`.
+- **AthenaBacktest**: `BacktestResult.sharpe` is now `Double?`. It returns
+  `nil` when the ratio is undefined instead of `0`. Undefined means fewer
+  than 3 snapshots, fewer than 2 valid period returns (periods whose prior
+  equity is <= 0 are skipped), or zero standard deviation. A `0` Sharpe now
+  always means a genuine zero-edge result.
+  **Migration:** replace `result.sharpe` with `result.sharpe ?? …`, choosing
+  the fallback explicitly, or handle `nil` directly. When ranking sweep cells,
+  exclude `nil` cells rather than treating them as `0`.
+- **AthenaBacktest**: Sharpe now uses the sample standard deviation
+  (`Σ(r − mean)² / (n − 1)`) instead of the population estimator (`/ n`).
+  Values shift by a factor of `sqrt((n − 1) / n)`, which is about 0.17% for
+  300 daily bars.
 
 ### Added
 
@@ -36,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scaled by `Adj Close / Close` and the source emits `.adjusted` bars; the
   file must have an `Adj Close` column. New
   `DataSourceError.missingColumn(String)`.
+- **AthenaBacktest**: `BacktestResult.sharpe(riskFreeRate:periodsPerYear:)`.
+  It takes an annual risk-free rate, applied per period as
+  `riskFreeRate / periodsPerYear`, and an annualization factor (252 daily,
+  52 weekly, 12 monthly). It returns `nil` when `periodsPerYear <= 0`. The
+  `sharpe` property is shorthand for `sharpe(riskFreeRate: 0, periodsPerYear: 252)`.
 
 ### Fixed
 

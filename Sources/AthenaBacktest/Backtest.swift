@@ -108,24 +108,42 @@ public struct BacktestResult: Sendable {
         return maxDD
     }
 
-    /// Annualized Sharpe with 0% risk-free rate. Assumes daily bars.
-    /// For other frequencies, scale by sqrt(periods_per_year) manually.
-    public var sharpe: Double {
-        guard snapshots.count > 1 else { return 0 }
+    /// Annualized Sharpe ratio of simple period returns derived from `snapshots`.
+    ///
+    /// Standard deviation uses the sample estimator `Σ(r − mean)² / (n − 1)`.
+    /// The per-period excess return is `r − riskFreeRate / periodsPerYear`,
+    /// annualized as `mean_excess / stdev * sqrt(periodsPerYear)`.
+    ///
+    /// - Parameters:
+    ///   - riskFreeRate: annual risk-free rate as a fraction (0.04 = 4%). It is
+    ///     converted to a per-period rate as `riskFreeRate / periodsPerYear` and
+    ///     subtracted from each period return.
+    ///   - periodsPerYear: annualization factor (252 daily, 52 weekly, 12 monthly).
+    /// - Returns: `nil` when undefined: `periodsPerYear` is not > 0 (including
+    ///   NaN), fewer than 3 snapshots (sample stdev needs at least 2 returns),
+    ///   fewer than 2 valid returns after skipping periods whose prior equity
+    ///   is <= 0, or zero sample standard deviation.
+    public func sharpe(riskFreeRate: Double = 0, periodsPerYear: Double = 252) -> Double? {
+        guard periodsPerYear > 0 else { return nil }
         let values = snapshots.map { NSDecimalNumber(decimal: $0.totalValue.amount).doubleValue }
-        var returns: [Double] = []
-        returns.reserveCapacity(values.count - 1)
-        for i in 1..<values.count {
-            guard values[i - 1] > 0 else { continue }
-            returns.append((values[i] - values[i - 1]) / values[i - 1])
+        let perPeriodRiskFree = riskFreeRate / periodsPerYear
+        var excess: [Double] = []
+        excess.reserveCapacity(Swift.max(values.count - 1, 0))
+        for i in values.indices.dropFirst() where values[i - 1] > 0 {
+            excess.append((values[i] - values[i - 1]) / values[i - 1] - perPeriodRiskFree)
         }
-        guard !returns.isEmpty else { return 0 }
-        let mean = returns.reduce(0, +) / Double(returns.count)
-        let variance = returns.map { pow($0 - mean, 2) }.reduce(0, +) / Double(returns.count)
+        // Covers "fewer than 3 snapshots" as well: n snapshots yield <= n - 1 returns.
+        guard excess.count >= 2 else { return nil }
+        let mean = excess.reduce(0, +) / Double(excess.count)
+        let variance = excess.map { pow($0 - mean, 2) }.reduce(0, +) / Double(excess.count - 1)
         let stdev = Foundation.sqrt(variance)
-        guard stdev > 0 else { return 0 }
-        return (mean / stdev) * Foundation.sqrt(252)
+        guard stdev > 0 else { return nil }
+        return (mean / stdev) * Foundation.sqrt(periodsPerYear)
     }
+
+    /// `sharpe(riskFreeRate: 0, periodsPerYear: 252)`: annualized Sharpe of
+    /// daily bars with a 0% risk-free rate, or `nil` when undefined.
+    public var sharpe: Double? { sharpe() }
 }
 
 // MARK: - Engine

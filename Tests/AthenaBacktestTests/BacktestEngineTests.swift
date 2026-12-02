@@ -69,29 +69,76 @@ final class BacktestEngineTests: XCTestCase {
         XCTAssertEqual(r.maxDrawdown, Decimal(string: "0.5"))
     }
 
-    func testSharpeWithLessThanTwoSnapshotsIsZero() {
-        let r0 = BacktestResult(initialEquity: .usd(100), finalEquity: .usd(100),
-                                snapshots: [], fills: [])
-        XCTAssertEqual(r0.sharpe, 0)
-        let r1 = BacktestResult(initialEquity: .usd(100), finalEquity: .usd(100),
-                                snapshots: [snap(100)], fills: [])
-        XCTAssertEqual(r1.sharpe, 0)
-    }
-
-    func testSharpeOnFlatCurveIsZero() {
-        let r = BacktestResult(
-            initialEquity: .usd(100), finalEquity: .usd(100),
-            snapshots: [snap(100), snap(100), snap(100)],
+    private func result(_ values: [Decimal]) -> BacktestResult {
+        BacktestResult(
+            initialEquity: .usd(values.first ?? 100), finalEquity: .usd(values.last ?? 100),
+            snapshots: values.enumerated().map { snap($0.element, ts: TimeInterval($0.offset)) },
             fills: []
         )
-        XCTAssertEqual(r.sharpe, 0)
     }
 
-    func testSharpeOnRisingCurveIsPositive() {
+    /// Returns 0.1, -0.1, 0.1 → mean 1/30, sample stdev sqrt(12)/30,
+    /// so mean/stdev = 1/sqrt(12) and annualized (252) Sharpe = sqrt(21).
+    private var handFixture: BacktestResult { result([100, 110, 99, Decimal(string: "108.9")!]) }
+
+    func testSharpeIsNilWithNoSnapshots() {
+        XCTAssertNil(result([]).sharpe)
+    }
+
+    func testSharpeIsNilWithOneSnapshot() {
+        XCTAssertNil(result([100]).sharpe)
+    }
+
+    func testSharpeIsNilWithTwoSnapshots() {
+        // One return: the sample standard deviation is undefined.
+        XCTAssertNil(result([100, 110]).sharpe)
+    }
+
+    func testSharpeIsNilWhenFewerThanTwoValidReturns() {
+        // Periods whose prior equity is <= 0 are skipped, leaving one return.
+        XCTAssertNil(result([100, 0, 50]).sharpe)
+        XCTAssertNil(result([0, 0, 0]).sharpe)
+    }
+
+    func testSharpeIsNilOnFlatCurve() {
+        XCTAssertNil(result([100, 100, 100]).sharpe)
+    }
+
+    func testSharpeIsNilForNonPositivePeriodsPerYear() {
+        XCTAssertNotNil(handFixture.sharpe(periodsPerYear: 1))
+        XCTAssertNil(handFixture.sharpe(periodsPerYear: 0))
+        XCTAssertNil(handFixture.sharpe(periodsPerYear: -12))
+        XCTAssertNil(handFixture.sharpe(periodsPerYear: .nan))
+    }
+
+    func testSharpeHandComputedWithSampleStdev() throws {
+        let sharpe = try XCTUnwrap(handFixture.sharpe)
+        XCTAssertEqual(sharpe, 21.0.squareRoot(), accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(handFixture.sharpe()), sharpe)
+    }
+
+    func testSharpeRiskFreeRateLowersSharpeByExpectedAmount() throws {
+        // 25.2% annual over 252 periods = 0.001 per period. Subtracting it from
+        // each return lowers the mean by 0.001 and leaves stdev unchanged:
+        // Δ = 0.001 / (sqrt(12)/30) * sqrt(252) = 0.03 * sqrt(21).
+        let base = try XCTUnwrap(handFixture.sharpe)
+        let withRf = try XCTUnwrap(handFixture.sharpe(riskFreeRate: 0.252))
+        XCTAssertEqual(base - withRf, 0.03 * 21.0.squareRoot(), accuracy: 1e-9)
+    }
+
+    func testSharpeMonthlyScalesBySqrtTwelve() throws {
+        let monthly = try XCTUnwrap(handFixture.sharpe(periodsPerYear: 12))
+        // mean/stdev = 1/sqrt(12), annualized by sqrt(12) → 1.
+        XCTAssertEqual(monthly, 1.0, accuracy: 1e-9)
+        let perPeriod = try XCTUnwrap(handFixture.sharpe(periodsPerYear: 1))
+        XCTAssertEqual(monthly, perPeriod * 12.0.squareRoot(), accuracy: 1e-9)
+    }
+
+    func testSharpeOnRisingCurveIsPositive() throws {
         let snaps = (0...10).map { snap(Decimal(100 + $0), ts: TimeInterval($0)) }
         let r = BacktestResult(initialEquity: .usd(100), finalEquity: .usd(110),
                                snapshots: snaps, fills: [])
-        XCTAssertGreaterThan(r.sharpe, 0)
+        XCTAssertGreaterThan(try XCTUnwrap(r.sharpe), 0)
     }
 
     func testBacktestConfigDefaults() {
@@ -149,7 +196,7 @@ final class BacktestEngineTests: XCTestCase {
         XCTAssertGreaterThan(result.finalEquity.amount, 0)
         XCTAssertGreaterThanOrEqual(result.maxDrawdown, 0)
         XCTAssertLessThanOrEqual(result.maxDrawdown, 1)
-        XCTAssertTrue(result.sharpe.isFinite)
+        XCTAssertTrue(try XCTUnwrap(result.sharpe).isFinite)
     }
 
     func testEngineSortsBarsAndRespectsDateRange() async throws {

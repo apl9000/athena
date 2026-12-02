@@ -112,15 +112,16 @@ struct ExampleRunner {
             }
             let fast = r.params.int("fast") ?? 0
             let slow = r.params.int("slow") ?? 0
-            let sharpe = String(format: "%.2f", bt.sharpe)
+            let sharpe = bt.sharpe.map { String(format: "%.2f", $0) } ?? "n/a"
             print("\(fast.padded(5))\(slow.padded(6))\(pct(bt.totalReturn).padded(10))\(pct(bt.maxDrawdown).padded(10))\(sharpe.padded(8))\(bt.fills.count)")
         }
 
-        if let best = results.compactMap({ r -> (ParameterSet, BacktestResult)? in
-            guard let bt = r.backtest else { return nil }
-            return (r.params, bt)
-        }).max(by: { $0.1.sharpe < $1.1.sharpe }) {
-            print("\nBest by Sharpe: \(best.0) → \(String(format: "%.2f", best.1.sharpe))")
+        // Cells whose Sharpe is undefined (`nil`) are excluded from the ranking.
+        if let best = results.compactMap({ r -> (ParameterSet, Double)? in
+            guard let sharpe = r.backtest?.sharpe else { return nil }
+            return (r.params, sharpe)
+        }).max(by: { $0.1 < $1.1 }) {
+            print("\nBest by Sharpe: \(best.0) → \(String(format: "%.2f", best.1))")
         }
     }
 }
