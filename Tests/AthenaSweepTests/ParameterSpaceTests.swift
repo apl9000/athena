@@ -94,6 +94,116 @@ final class ParameterSpaceTests: XCTestCase {
         XCTAssertEqual(set, [1, 2, 3])
     }
 
+    func testRandomLegacyOutputIsPinnedForSeed() {
+        // Regression: `random(axes:count:seed:)` must keep producing exactly
+        // these sets for seed 42. Values cross-checked against an independent
+        // xoshiro256** implementation.
+        let axes: [ParameterAxis] = [
+            .ints("a", [1, 2, 3, 4, 5]),
+            .ints("b", [10, 20, 30, 40, 50]),
+        ]
+        let space = ParameterSpace.random(axes: axes, count: 8, seed: 42)
+        let pairs = space.sets.map { [$0.int("a")!, $0.int("b")!] }
+        XCTAssertEqual(pairs, [
+            [3, 30], [5, 40], [2, 50], [5, 30],
+            [4, 10], [5, 40], [1, 30], [4, 10],
+        ])
+    }
+
+    // MARK: - constraints
+
+    func testGridWhereKeepsOnlyFastBelowSlow() {
+        let axes: [ParameterAxis] = [
+            .ints("fast", [5, 10, 20]),
+            .ints("slow", [10, 20, 50]),
+        ]
+        let space = ParameterSpace.grid(axes, where: { $0.int("fast")! < $0.int("slow")! })
+        let pairs = space.sets.map { [$0.int("fast")!, $0.int("slow")!] }
+        XCTAssertEqual(pairs, [
+            [5, 10], [5, 20], [5, 50],
+            [10, 20], [10, 50],
+            [20, 50],
+        ])
+    }
+
+    func testFilterKeepsMatchingSetsInOrder() {
+        let space = ParameterSpace.grid([.ints("p", [1, 2, 3, 4])])
+        let even = space.filter { $0.int("p")! % 2 == 0 }
+        XCTAssertEqual(even.sets.map { $0.int("p")! }, [2, 4])
+    }
+
+    func testRandomUniqueHasNoDuplicatesAndIsDeterministic() {
+        let axes: [ParameterAxis] = [
+            .ints("a", [1, 2, 3]),
+            .ints("b", [1, 2, 3]),
+        ]
+        let s1 = ParameterSpace.random(axes: axes, count: 6, seed: 42, unique: true)
+        let s2 = ParameterSpace.random(axes: axes, count: 6, seed: 42, unique: true)
+        XCTAssertEqual(s1.sets.count, 6)
+        XCTAssertEqual(Set(s1.sets).count, 6)
+        XCTAssertEqual(s1.sets, s2.sets)
+    }
+
+    func testRandomWithoutUniqueOrPredicateMatchesLegacy() {
+        let axes: [ParameterAxis] = [
+            .ints("a", [1, 2, 3, 4, 5]),
+            .ints("b", [10, 20, 30, 40, 50]),
+        ]
+        let legacy = ParameterSpace.random(axes: axes, count: 8, seed: 42)
+        let extended = ParameterSpace.random(axes: axes, count: 8, seed: 42, unique: false)
+        XCTAssertEqual(extended.sets, legacy.sets)
+    }
+
+    func testRandomRespectsPredicate() {
+        let axes: [ParameterAxis] = [
+            .ints("fast", [5, 10, 20, 50]),
+            .ints("slow", [10, 20, 50, 100]),
+        ]
+        let isValid: (ParameterSet) -> Bool = { $0.int("fast")! < $0.int("slow")! }
+        let space = ParameterSpace.random(
+            axes: axes, count: 30, seed: 7, unique: false, where: isValid
+        )
+        XCTAssertEqual(space.sets.count, 30)
+        XCTAssertTrue(space.sets.allSatisfy(isValid))
+    }
+
+    func testRandomUniqueOnSpaceSmallerThanCountReturnsFewer() {
+        // Only 3 of the 9 combinations satisfy a < b, so asking for 20
+        // unique sets must stop at the attempt cap and return all 3.
+        let axes: [ParameterAxis] = [
+            .ints("a", [1, 2, 3]),
+            .ints("b", [1, 2, 3]),
+        ]
+        let space = ParameterSpace.random(
+            axes: axes, count: 20, seed: 1, unique: true,
+            where: { $0.int("a")! < $0.int("b")! }
+        )
+        XCTAssertEqual(space.sets.count, 3)
+        XCTAssertEqual(space.distinctCount, 3)
+        let pairs = Set(space.sets.map { [$0.int("a")!, $0.int("b")!] })
+        XCTAssertEqual(pairs, [[1, 2], [1, 3], [2, 3]])
+    }
+
+    func testRandomUnsatisfiablePredicateReturnsEmpty() {
+        let space = ParameterSpace.random(
+            axes: [.ints("a", [1, 2])], count: 5, seed: 1, unique: false,
+            where: { _ in false }
+        )
+        XCTAssertTrue(space.sets.isEmpty)
+    }
+
+    func testDistinctCountIgnoresDuplicates() {
+        // Seed 42 yields 8 sets with two repeats: (5,40) and (4,10).
+        let axes: [ParameterAxis] = [
+            .ints("a", [1, 2, 3, 4, 5]),
+            .ints("b", [10, 20, 30, 40, 50]),
+        ]
+        let space = ParameterSpace.random(axes: axes, count: 8, seed: 42)
+        XCTAssertEqual(space.sets.count, 8)
+        XCTAssertEqual(space.distinctCount, 6)
+        XCTAssertEqual(ParameterSpace([]).distinctCount, 0)
+    }
+
     // MARK: - typed accessors
 
     func testParameterSetTypedAccessors() {

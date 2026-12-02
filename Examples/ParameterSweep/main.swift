@@ -81,10 +81,12 @@ struct ExampleRunner {
             slippage: NoSlippage()
         )
 
+        // The constraint drops degenerate cells (fast >= slow) before they
+        // run, so they are not counted as trials.
         let space = ParameterSpace.grid([
-            .ints("fast", [5, 10, 20]),
-            .ints("slow", [50, 100, 200]),
-        ])
+            .ints("fast", [5, 10, 20, 50]),
+            .ints("slow", [20, 50, 100, 200]),
+        ], where: { $0.int("fast")! < $0.int("slow")! })
 
         let factory = ClosureStrategyFactory { params -> any Strategy in
             MACrossover(
@@ -94,7 +96,7 @@ struct ExampleRunner {
             )
         }
 
-        print("Sweeping \(space.sets.count) parameter combinations across \(bars.count) bars…")
+        print("Sweeping \(space.distinctCount) distinct parameter combinations across \(bars.count) bars…")
         let sweep = Sweep(factory: factory, bars: bars, config: config, space: space)
         let results = await sweep.run()
 

@@ -61,6 +61,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   open positions excluded) and `correlation(to:)` (Pearson correlation of
   simple period returns on timestamp-joined snapshots; `nil` with fewer than
   3 overlapping returns or zero variance). (apl9000/hq#851)
+- **AthenaSweep**: `ParameterSpace.grid(_:where:)` keeps only grid cells that
+  satisfy a constraint such as `fast < slow`, so degenerate cells never run
+  or count as trials.
+- **AthenaSweep**: `ParameterSpace.random(axes:count:seed:unique:where:)`
+  adds optional de-duplication and a constraint. `count` is the number of
+  accepted sets. Rejection sampling stops after `max(count * 100, 10_000)`
+  attempts and returns the sets found so far, which may be fewer than
+  `count`. `random(axes:count:seed:)` output is unchanged for a given seed.
+- **AthenaSweep**: `ParameterSpace.filter(_:)` returns a space with only the
+  matching sets.
+- **AthenaSweep**: `ParameterSpace.distinctCount` — the number of distinct
+  sets. Use it as the trial count N in multiple-testing and deflated-Sharpe
+  reporting.
 
 ### Fixed
 

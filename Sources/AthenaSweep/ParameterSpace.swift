@@ -149,28 +149,81 @@ public struct ParameterSpace: Sendable {
     /// Random sampling — picks `count` `ParameterSet`s by independently
     /// sampling each axis (uniform over the axis's value list). Seeded
     /// for determinism. Sampling is *with replacement* across axes —
-    /// duplicate `ParameterSet`s may occur on small spaces.
+    /// duplicate `ParameterSet`s may occur on small spaces. Use
+    /// `random(axes:count:seed:unique:where:)` to de-duplicate or constrain.
     public static func random(
         axes: [ParameterAxis],
         count: Int,
         seed: UInt64
     ) -> ParameterSpace {
+        random(axes: axes, count: count, seed: seed, unique: false)
+    }
+
+    /// Seeded random sampling with an optional constraint and de-duplication.
+    ///
+    /// Draws candidates exactly as `random(axes:count:seed:)` does and keeps
+    /// one only if it satisfies `predicate` and, when `unique` is `true`, has
+    /// not been accepted before. `count` is the number of *accepted* sets.
+    ///
+    /// Rejection sampling stops after `max(count * 100, 10_000)` attempts.
+    /// If that cap is hit — for example because fewer than `count` distinct
+    /// valid sets exist — the sets accepted so far are returned, so the
+    /// result may hold fewer than `count` sets. This is not an error.
+    ///
+    /// With `unique: false` and no predicate, the output is identical to
+    /// `random(axes:count:seed:)` for the same seed.
+    public static func random(
+        axes: [ParameterAxis],
+        count: Int,
+        seed: UInt64,
+        unique: Bool,
+        where predicate: ((ParameterSet) -> Bool)? = nil
+    ) -> ParameterSpace {
         guard count > 0, !axes.isEmpty, axes.allSatisfy({ !$0.values.isEmpty }) else {
             return ParameterSpace([])
         }
+        let (scaled, overflow) = count.multipliedReportingOverflow(by: 100)
+        let maxAttempts = max(overflow ? Int.max : scaled, 10_000)
         var rng = Xoshiro256StarStar(seed: seed)
         var sets: [ParameterSet] = []
-        sets.reserveCapacity(count)
-        for _ in 0..<count {
+        var seen: Set<ParameterSet> = []
+        var attempts = 0
+        while sets.count < count, attempts < maxAttempts {
+            attempts += 1
             var dict: [String: AnySendableValue] = [:]
             for axis in axes {
                 let idx = Int(rng.next() % UInt64(axis.values.count))
                 dict[axis.name] = axis.values[idx]
             }
-            sets.append(ParameterSet(dict))
+            let candidate = ParameterSet(dict)
+            if let predicate, !predicate(candidate) { continue }
+            if unique, !seen.insert(candidate).inserted { continue }
+            sets.append(candidate)
         }
         return ParameterSpace(sets)
     }
+
+    /// Cartesian product of all axes, keeping only the sets for which
+    /// `predicate` returns `true` (e.g. `fast < slow`). Order matches
+    /// `grid(_:)`. Excluded cells never run, so they do not inflate the
+    /// trial count.
+    public static func grid(
+        _ axes: [ParameterAxis],
+        where predicate: (ParameterSet) -> Bool
+    ) -> ParameterSpace {
+        grid(axes).filter(predicate)
+    }
+
+    /// Returns a new space containing only the sets for which `predicate`
+    /// returns `true`, in their original order.
+    public func filter(_ predicate: (ParameterSet) -> Bool) -> ParameterSpace {
+        ParameterSpace(sets.filter(predicate))
+    }
+
+    /// Number of distinct `ParameterSet`s in `sets`. Use this as the trial
+    /// count N in multiple-testing / deflated-Sharpe reporting: duplicate
+    /// sets are the same trial and must not be counted twice.
+    public var distinctCount: Int { Set(sets).count }
 }
 
 // MARK: - Xoshiro256** RNG
