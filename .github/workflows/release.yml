@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release, for example v0.5.0"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -11,15 +17,20 @@ permissions:
 jobs:
   release:
     name: Tag → GitHub Release
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 20
 
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          # Tag pushes check out the tag that triggered the run. A manual
+          # dispatch checks out the requested tag while this workflow file
+          # stays the one from the branch the dispatch runs on.
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
       - name: Select Xcode
-        run: sudo xcode-select -switch /Applications/Xcode_15.4.app
+        run: sudo xcode-select -switch /Applications/Xcode_16.4.app
 
       - name: Build
         run: swift build
@@ -31,8 +42,15 @@ jobs:
 
       - name: Extract release notes from CHANGELOG
         id: notes
+        env:
+          DISPATCH_TAG: ${{ inputs.tag }}
         run: |
-          TAG="${GITHUB_REF#refs/tags/}"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$DISPATCH_TAG"
+          else
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          TAG="${TAG#refs/tags/}"
           VERSION="${TAG#v}"
           # Extract the section between this version's heading and the next ## heading.
           awk -v ver="$VERSION" '
@@ -51,5 +69,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "${{ steps.notes.outputs.tag }}" \
+            --verify-tag \
             --title "Athena ${{ steps.notes.outputs.tag }}" \
             --notes-file release-notes.md
