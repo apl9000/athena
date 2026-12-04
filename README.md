@@ -55,6 +55,33 @@ Each example prints initial/final equity, total return, max drawdown,
 annualized Sharpe, and fill count, so you can compare strategies side-by-side
 against the buy-and-hold baseline.
 
+## Validating data sources
+
+Bad data, such as a missing day, a wrong close, or a split on the wrong
+date, corrupts every backtest built on it. `DataSourceValidator` compares two
+`DataSource`s over a window and reports where they disagree:
+
+```swift
+import AthenaCore
+import AthenaData
+
+let spy = Symbol("SPY")
+let validator = DataSourceValidator(
+    primary: CSVDataSource(path: URL(fileURLWithPath: "data/SPY.csv"), symbol: spy),
+    secondary: CSVDataSource(path: URL(fileURLWithPath: "data/SPY-vendor2.csv"), symbol: spy),
+    tolerance: ValidationTolerance(checkVolume: false)  // 5 bps on prices, ignore volume
+)
+let report = try await validator.validate(symbol: spy, from: start, to: end)
+if !report.isClean {
+    for d in report.discrepancies { print(d) }      // missing days, price/volume diffs, invalid bars
+    print("Possible split misalignment:", report.suspectedSplitDates)
+}
+```
+
+Bars are matched by calendar day (America/New_York by default). If one
+source is raw and the other adjusted, the report has one `priceBasisMismatch`
+and price comparison is skipped.
+
 ## MLXBacktestRunner — adopting the v0.5 fast path
 
 `MLXBacktestRunner` is a drop-in replacement for `EventDrivenRunner`. The only
@@ -142,7 +169,7 @@ AthenaCore         Types, Portfolio, Clock, Strategy + Broker/Indicator protocol
                    + VectorizableStrategy (v0.5 opt-in for MLX fast path)
 AthenaIndicators   SMA, EMA, RSI, MACD, Bollinger Bands, ATR + IndicatorCache
 AthenaBrokers      Commission/slippage models, SimulatedBroker
-AthenaData         DataSource protocol, CSV reader
+AthenaData         DataSource protocol, CSV reader, DataSourceValidator
 AthenaBacktest     Event-driven engine, results, metrics
 AthenaSweep        Parallel parameter sweeps — BacktestRunner seam, Sweep,
                    ParameterSpace, ParameterAxis, EventDrivenRunner (v0.4+)

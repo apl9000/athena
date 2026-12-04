@@ -43,6 +43,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **AthenaData**: `DataSourceValidator` compares any two `DataSource`s
+  over a date window and returns a `ValidationReport` of `DataDiscrepancy`
+  values: missing days on either side, OHLC and volume differences beyond a
+  `ValidationTolerance` (defaults: 5 bps on prices, 5% on volume, measured as
+  `|a − b| / max(|a|, |b|)`), a single `priceBasisMismatch` when raw and
+  adjusted bars are mixed (price comparison is then skipped), and invalid
+  bars (`price <= 0`, `high < low`, close outside `[low, high]`,
+  `volume < 0`, duplicate dates). Bars are matched by calendar day, and
+  `suspectedSplitDates` flags mismatched closes whose ratio is close to a
+  common split ratio. Errors from either source propagate. No network
+  access needed (apl9000/hq#854).
 - **AthenaCore**: `PriceBasis` enum.
 - **AthenaData**: `CSVDataSource(prices:)`. With `.adjusted`, each row is
   scaled by `Adj Close / Close` and the source emits `.adjusted` bars; the
