@@ -67,3 +67,40 @@ if awk -v c="$LINE_COVERAGE" -v t="$THRESHOLD" 'BEGIN { exit !(c+0 < t+0) }'; th
 fi
 
 echo "PASS: line coverage ${LINE_COVERAGE}% meets threshold ${THRESHOLD}%"
+
+# ── Strict per-file gate ────────────────────────────────────────────────────
+# These files must stay at 100% region, function and line coverage, from
+# recorded fixtures only (apl9000/hq#852, apl9000/hq#853).
+#
+# Deliberately NOT listed: Sources/AthenaData/HTTPTransport.swift.
+# URLSessionTransport.get needs a real network, so only the opt-in live test
+# (ATHENA_LIVE_TESTS=1, never set in CI) exercises it. The transport lives in
+# its own file so that this is the only code excluded.
+STRICT_FILES=(
+  Sources/AthenaData/YahooDataSource.swift
+)
+
+echo ""
+echo "==> Strict 100% coverage gate:"
+STRICT_FAILED=0
+for f in "${STRICT_FILES[@]}"; do
+  # TOTAL columns: TOTAL Regions Missed Cover Functions Missed Cover Lines Missed Cover ...
+  ROW=$(xcrun llvm-cov report \
+    -instr-profile "$PROFDATA" \
+    "$TEST_BIN" \
+    "$f" \
+    -use-color=false | awk '/^TOTAL/ {print $4, $7, $10}')
+  read -r REGIONS FUNCTIONS LINES <<< "$ROW"
+  echo "    $f: regions ${REGIONS}, functions ${FUNCTIONS}, lines ${LINES}"
+  for c in "$REGIONS" "$FUNCTIONS" "$LINES"; do
+    if [ "$c" != "100.00%" ]; then
+      STRICT_FAILED=1
+    fi
+  done
+done
+
+if [ "$STRICT_FAILED" -ne 0 ]; then
+  echo "FAIL: a strict file is below 100% region/function/line coverage" >&2
+  exit 1
+fi
+echo "PASS: strict files are at 100% coverage"

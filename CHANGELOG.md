@@ -43,6 +43,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **AthenaData**: `YahooDataSource` reads bars and corporate actions from
+  Yahoo Finance's **unofficial** v8 chart endpoint. It is best-effort: the
+  API is undocumented and may break or be rate-limited without notice.
+  `prices: .raw | .adjusted` (adjusted uses the same `adjclose / close` rule
+  as `CSVDataSource`), `interval: .daily | .weekly | .monthly`, and bars
+  dated at the start of the trading day in `timeZone` (America/New_York),
+  like `CSVDataSource`. Rows with a `null` field are skipped, and numbers are
+  parsed into `Decimal` without going through `Double`.
+  `corporateActions(for:from:to:)` returns the response's dividends and
+  splits. Yahoo's `close` and dividend amounts are already split-adjusted
+  (see README). The transport is the new injectable `HTTPTransport` protocol
+  (default `URLSessionTransport`, using `FoundationNetworking` on Linux).
+  Tests use recorded fixtures only; a live smoke test runs only with
+  `ATHENA_LIVE_TESTS=1`. No new dependencies (apl9000/hq#852).
+- **AthenaData**: `DataSourceError` is now `Equatable` and adds
+  `.httpStatus(Int)`, `.rateLimited`, `.symbolNotFound(Symbol)` and
+  `.unexpectedPayload(String)`.
+- **AthenaCore**: `InMemoryCorporateActionSource` serves a fixed list of
+  `CorporateActionEvent`s, matched by symbol and calendar day.
+- **Examples**: `YahooFetchExample` fetches a symbol's daily history and
+  writes `./data/<SYMBOL>.csv`. It needs the network, so CI builds it but
+  never runs it.
+- **Tooling**: `scripts/coverage.sh` also requires 100% region, function and
+  line coverage of `Sources/AthenaData/YahooDataSource.swift`.
+  `URLSessionTransport` is in its own file and excluded, because only the
+  live test can exercise it.
 - **AthenaData**: `DataSourceValidator` compares any two `DataSource`s
   over a date window and returns a `ValidationReport` of `DataDiscrepancy`
   values: missing days on either side, OHLC and volume differences beyond a

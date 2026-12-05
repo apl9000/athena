@@ -82,6 +82,49 @@ Bars are matched by calendar day (America/New_York by default). If one
 source is raw and the other adjusted, the report has one `priceBasisMismatch`
 and price comparison is skipped.
 
+## Fetching bars from Yahoo Finance
+
+> **Unofficial, best-effort.** `YahooDataSource` reads Yahoo Finance's
+> undocumented v8 chart endpoint. It is not an official API: it needs no
+> key, but Yahoo may change it, rate-limit it, or turn it off at any time
+> without notice. Don't build anything that must not break on it. Keep a
+> CSV copy of the data you depend on.
+
+```swift
+import AthenaCore
+import AthenaData
+
+let aapl = Symbol("AAPL")
+
+// Raw bars plus the dividends and splits from the same response.
+let yahoo = YahooDataSource()  // .raw, .daily, America/New_York
+let bars = try await yahoo.bars(for: aapl, from: start, to: end)
+let events = try await yahoo.corporateActions(for: aapl, from: start, to: end)
+let actions = InMemoryCorporateActionSource(events)
+
+// Or bars back-adjusted by adjclose / close. Run these with NoCorporateActions.
+let adjusted = YahooDataSource(prices: .adjusted, interval: .weekly)
+```
+
+- Bars are dated like `CSVDataSource` bars (start of the trading day in
+  America/New_York), so the two sources line up in `DataSourceValidator`.
+- Rows with a `null` price or volume (halts, holidays) are skipped.
+- Prices are parsed into `Decimal` from the JSON text, never through `Double`.
+- Errors: `DataSourceError.rateLimited` (HTTP 429), `.httpStatus(code)`,
+  `.symbolNotFound(symbol)` and `.unexpectedPayload(message)` when the
+  response shape changes. Nothing is retried; the caller decides.
+- **Caveat:** Yahoo's `close` is already split-adjusted, and its dividend
+  amounts are too. `.raw` bars from Yahoo are therefore not as-traded across
+  a split, and running them with Yahoo's split events applies each split
+  twice. For split-safe history, use `prices: .adjusted` with
+  `NoCorporateActions`.
+- Requests send a generic `User-Agent: Athena` and nothing else about you.
+
+`swift run YahooFetchExample [SYMBOL] [yyyy-MM-dd]` fetches daily bars and
+writes `./data/<SYMBOL>.csv` for the other examples. It uses the network, so
+CI builds it but never runs it. The unit tests use recorded fixtures only; to
+hit the live endpoint, run `ATHENA_LIVE_TESTS=1 swift test --filter testLiveSmokeSPY`.
+
 ## MLXBacktestRunner — adopting the v0.5 fast path
 
 `MLXBacktestRunner` is a drop-in replacement for `EventDrivenRunner`. The only
@@ -151,6 +194,7 @@ four indicators are fast-path eligible. MACD and ATR fall back automatically.
 ```bash
 make test       # swift test
 make coverage   # runs scripts/coverage.sh — fails if line coverage < 90%
+                # or a strict file (YahooDataSource.swift) is below 100%
 make build      # swift build -c release
 ```
 
@@ -169,7 +213,7 @@ AthenaCore         Types, Portfolio, Clock, Strategy + Broker/Indicator protocol
                    + VectorizableStrategy (v0.5 opt-in for MLX fast path)
 AthenaIndicators   SMA, EMA, RSI, MACD, Bollinger Bands, ATR + IndicatorCache
 AthenaBrokers      Commission/slippage models, SimulatedBroker
-AthenaData         DataSource protocol, CSV reader, DataSourceValidator
+AthenaData         DataSource protocol, CSV reader, YahooDataSource, DataSourceValidator
 AthenaBacktest     Event-driven engine, results, metrics
 AthenaSweep        Parallel parameter sweeps — BacktestRunner seam, Sweep,
                    ParameterSpace, ParameterAxis, EventDrivenRunner (v0.4+)

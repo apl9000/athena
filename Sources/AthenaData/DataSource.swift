@@ -22,12 +22,36 @@ private func parseCSVDecimal(_ string: String) -> Decimal? {
     return n.decimalValue
 }
 
-public enum DataSourceError: Error, Sendable {
+/// Back-adjusts one bar's OHLC by `f = adjClose / close`, giving
+/// `open·f, high·f, low·f, adjClose`. Volume is not touched.
+///
+/// Shared by every source that offers `PriceBasis.adjusted`, so CSV and
+/// vendor bars are adjusted by the same rule. Returns `nil` when `close` is
+/// zero, because the factor is then undefined.
+func adjustedOHLC(
+    open: Decimal, high: Decimal, low: Decimal, close: Decimal, adjClose: Decimal
+) -> (open: Decimal, high: Decimal, low: Decimal, close: Decimal)? {
+    guard close != 0 else { return nil }
+    let f = adjClose / close
+    return (open * f, high * f, low * f, adjClose)
+}
+
+public enum DataSourceError: Error, Sendable, Equatable {
     case fileNotFound(URL)
     case malformedRow(Int)
     case unsupportedFormat(String)
     /// A column required by the requested `PriceBasis` is not in the header.
     case missingColumn(String)
+    /// The server answered with a non-2xx HTTP status other than 429.
+    case httpStatus(Int)
+    /// The server answered HTTP 429 Too Many Requests. Nothing is retried;
+    /// the caller decides whether and when to try again.
+    case rateLimited
+    /// The vendor does not know the symbol.
+    case symbolNotFound(Symbol)
+    /// The response does not have the expected shape (schema drift). The
+    /// message says what was wrong and is meant for humans.
+    case unexpectedPayload(String)
 }
 
 /// Reads daily bars from a CSV whose first row is a header.
@@ -132,14 +156,15 @@ public struct CSVDataSource: DataSource {
                 throw DataSourceError.malformedRow(row)
             }
             if let adjIndex = columns.adjClose {
-                guard close != 0, let adjClose = parseCSVDecimal(fields[adjIndex]) else {
+                guard
+                    let adjClose = parseCSVDecimal(fields[adjIndex]),
+                    let adjusted = adjustedOHLC(
+                        open: open, high: high, low: low, close: close, adjClose: adjClose
+                    )
+                else {
                     throw DataSourceError.malformedRow(row)
                 }
-                let f = adjClose / close
-                open *= f
-                high *= f
-                low *= f
-                close = adjClose
+                (open, high, low, close) = adjusted
             }
             guard date >= from, date <= to else { continue }
             bars.append(Bar(
