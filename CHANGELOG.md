@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CONTRIBUTING.md` and add a research-and-education disclaimer to the
   README (apl9000/hq#859).
 
+### Fixed
+
+- **AthenaData**: Yahoo `.raw` bars are now as-traded; previously splits
+  were double-counted when combined with Yahoo corporate actions. OHLC is
+  multiplied, and volume divided, by every split after the bar's date, using
+  split events through today (`period2` is now one day past `now`, an
+  injectable clock on `YahooDataSource.init`). Dividends are reported as
+  paid (AAPL 2020-08-07: 0.82, not 0.205). A weekly or monthly `.raw` bar
+  that contains a split throws `DataSourceError.unsupportedFormat`.
+  `.adjusted` output is unchanged (apl9000/hq#932).
+
 ### Breaking changes
 
 - **AthenaCore**: `Bar.adjustmentFactor` is removed in favour of
@@ -59,8 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   like `CSVDataSource`. Rows with a `null` field are skipped, and numbers are
   parsed into `Decimal` without going through `Double`.
   `corporateActions(for:from:to:)` returns the response's dividends and
-  splits. Yahoo's `close` and dividend amounts are already split-adjusted
-  (see README). The transport is the new injectable `HTTPTransport` protocol
+  splits. The transport is the new injectable `HTTPTransport` protocol
   (default `URLSessionTransport`, using `FoundationNetworking` on Linux).
   Tests use recorded fixtures only; a live smoke test runs only with
   `ATHENA_LIVE_TESTS=1`. No new dependencies (apl9000/hq#852).

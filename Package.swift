@@ -150,7 +150,7 @@ let package = Package(
         ),
         .testTarget(
             name: "AthenaDataTests",
-            dependencies: ["AthenaData", "AthenaCore"],
+            dependencies: ["AthenaData", "AthenaCore", "AthenaBrokers", "AthenaBacktest"],
             resources: [.copy("Fixtures")]
         ),
         .testTarget(

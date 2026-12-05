@@ -18,13 +18,22 @@ import FoundationNetworking
 ///   holidays) are skipped, not read as zero.
 /// - Numbers are decoded from their JSON literal into `Decimal`, never
 ///   through `Double`.
-/// - `prices: .raw` emits OHLC as Yahoo returns it. Yahoo's `close` is
-///   already **split-adjusted** (not dividend-adjusted), so pairing `.raw`
-///   bars with this source's split events applies each split twice.
-///   `prices: .adjusted` scales OHLC by `adjclose / close` (the same rule as
+/// - `.raw` Yahoo bars are as traded; Yahoo's split adjustment is undone
+///   using split events through today. Yahoo divides every price before a
+///   split by its ratio and multiplies volume by it, for every split up to
+///   the present, so the request always runs to `now` and each bar's OHLC is
+///   multiplied (volume divided, rounded to the nearest share) by the
+///   product of the ratios of all splits after its date. Run these bars with
+///   this source's `corporateActions(...)`, like `CSVDataSource` raw bars.
+/// - A weekly or monthly bar whose period contains a split mixes pre- and
+///   post-split prices, which no single factor fixes. `.raw` requests throw
+///   `DataSourceError.unsupportedFormat` for such a bar; use `.daily` or
+///   `prices: .adjusted`.
+/// - `prices: .adjusted` scales OHLC by `adjclose / close` (the same rule as
 ///   `CSVDataSource(prices: .adjusted)`); run those bars with
 ///   `NoCorporateActions`.
-/// - Dividend amounts are split-adjusted by Yahoo too.
+/// - Dividends are reported as paid: Yahoo's split-adjusted amounts are
+///   multiplied back by the same factor.
 public struct YahooDataSource: DataSource {
     /// Bar size, mapped to Yahoo's `interval` query parameter.
     public enum Interval: String, Sendable, Hashable {
@@ -41,17 +50,21 @@ public struct YahooDataSource: DataSource {
     public let interval: Interval
     public let timeZone: TimeZone
     public let transport: any HTTPTransport
+    /// The clock that sets the request's `period2`. Tests pin it.
+    public let now: @Sendable () -> Date
 
     public init(
         prices: PriceBasis = .raw,
         interval: Interval = .daily,
         timeZone: TimeZone = TimeZone(identifier: "America/New_York")!,
-        transport: any HTTPTransport = URLSessionTransport()
+        transport: any HTTPTransport = URLSessionTransport(),
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.prices = prices
         self.interval = interval
         self.timeZone = timeZone
         self.transport = transport
+        self.now = now
     }
 
     public func bars(for symbol: Symbol, from: Date, to: Date) async throws -> [Bar] {
@@ -81,12 +94,15 @@ public struct YahooDataSource: DataSource {
         }
 
         let calendar = tradingCalendar
+        // Only `.raw` bars are un-adjusted; `.adjusted` never reads splits.
+        let splits = prices == .raw ? try splitEvents(in: result, calendar) : []
+        let barStarts = timestamps.map { tradingDay($0, calendar) }.sorted()
         var bars: [Bar] = []
         bars.reserveCapacity(n)
         for i in 0..<n {
             guard
                 var o = open[i], var h = high[i], var l = low[i], var c = close[i],
-                let v = volume[i]
+                var v = volume[i]
             else { continue }
             let date = tradingDay(timestamps[i], calendar)
             guard date >= from, date <= to else { continue }
@@ -99,6 +115,13 @@ public struct YahooDataSource: DataSource {
                     )
                 }
                 (o, h, l, c) = adjusted
+            } else {
+                if interval != .daily {
+                    try rejectStraddledSplit(barStart: date, barStarts, splits, calendar)
+                }
+                let f = Self.splitFactor(after: date, splits)
+                (o, h, l, c) = (o * f, h * f, l * f, c * f)
+                v = Self.rounded(Decimal(v) / f)
             }
             bars.append(Bar(
                 symbol: symbol, timestamp: date,
@@ -112,13 +135,14 @@ public struct YahooDataSource: DataSource {
     /// Dividend and split events from the same response (`events=div,splits`),
     /// stamped at the start of their ex-date in `timeZone`, filtered to
     /// `[from, to]` and sorted by date (dividends before splits on the same
-    /// day). Wrap them in `InMemoryCorporateActionSource` to use them in a
-    /// backtest with raw bars.
+    /// day). Dividends are as paid, not split-adjusted. Wrap them in
+    /// `InMemoryCorporateActionSource` to use them in a backtest with raw bars.
     public func corporateActions(
         for symbol: Symbol, from: Date, to: Date
     ) async throws -> [CorporateActionEvent] {
         let result = try await fetch(symbol, from: from, to: to)
         let calendar = tradingCalendar
+        let splits = try splitEvents(in: result, calendar)
         var events: [CorporateActionEvent] = []
 
         let dividends = (result.events?.dividends ?? [:]).values.sorted { $0.date < $1.date }
@@ -129,19 +153,18 @@ public struct YahooDataSource: DataSource {
                 )
             }
             for dividend in dividends {
+                let exDate = tradingDay(dividend.date, calendar)
+                // Yahoo divides the amount by every later split; undo that.
+                let paid = dividend.amount * Self.splitFactor(after: exDate, splits)
                 events.append(CorporateActionEvent(
-                    symbol: symbol, exDate: tradingDay(dividend.date, calendar),
-                    action: .cashDividend(perShare: Money(dividend.amount, currency))
+                    symbol: symbol, exDate: exDate,
+                    action: .cashDividend(perShare: Money(paid, currency))
                 ))
             }
         }
-        for split in (result.events?.splits ?? [:]).values.sorted(by: { $0.date < $1.date }) {
-            guard split.denominator != 0 else {
-                throw DataSourceError.unexpectedPayload("split at \(split.date) has denominator 0")
-            }
+        for split in splits {
             events.append(CorporateActionEvent(
-                symbol: symbol, exDate: tradingDay(split.date, calendar),
-                action: .split(ratio: split.numerator / split.denominator)
+                symbol: symbol, exDate: split.exDate, action: .split(ratio: split.ratio)
             ))
         }
 
@@ -156,8 +179,10 @@ public struct YahooDataSource: DataSource {
 
     static let host = "query1.finance.yahoo.com"
 
-    /// `period2` is one day past `to`: Yahoo stamps a daily bar at the market
-    /// open, after midnight, so the bar dated `to` would otherwise be cut off.
+    /// `period2` is one day past `now` (or `to`, if later). Yahoo adjusts
+    /// history for every split up to the present, so splits after `to` must
+    /// be in the response to undo them. The extra day keeps the bar dated
+    /// `to` or today: Yahoo stamps it at the market open, after midnight.
     /// Results are filtered back to `[from, to]` after parsing.
     func requestURL(for symbol: Symbol, from: Date, to: Date) -> URL {
         var components = URLComponents()
@@ -166,7 +191,7 @@ public struct YahooDataSource: DataSource {
         components.path = "/v8/finance/chart/\(symbol)"
         components.queryItems = [
             URLQueryItem(name: "period1", value: String(Int(from.timeIntervalSince1970))),
-            URLQueryItem(name: "period2", value: String(Int(to.timeIntervalSince1970) + 86_400)),
+            URLQueryItem(name: "period2", value: String(Int(max(to, now()).timeIntervalSince1970) + 86_400)),
             URLQueryItem(name: "interval", value: interval.rawValue),
             URLQueryItem(name: "events", value: "div,splits"),
             URLQueryItem(name: "includeAdjustedClose", value: "true"),
@@ -200,6 +225,53 @@ public struct YahooDataSource: DataSource {
             throw DataSourceError.unexpectedPayload("missing chart.result[0]")
         }
         return result
+    }
+
+    // MARK: - Splits
+
+    typealias SplitEvent = (exDate: Date, ratio: Decimal)
+
+    /// Every split in the response, sorted by ex-date.
+    private func splitEvents(
+        in result: Payload.Result, _ calendar: Calendar
+    ) throws -> [SplitEvent] {
+        try (result.events?.splits ?? [:]).values.sorted { $0.date < $1.date }.map { split in
+            guard split.numerator > 0, split.denominator > 0 else {
+                throw DataSourceError.unexpectedPayload(
+                    "split at \(split.date) has ratio \(split.numerator):\(split.denominator)"
+                )
+            }
+            return (tradingDay(split.date, calendar), split.numerator / split.denominator)
+        }
+    }
+
+    /// Product of the ratios of every split with an ex-date strictly after
+    /// `date`. A bar or dividend on the ex-date is already post-split.
+    static func splitFactor(after date: Date, _ splits: [SplitEvent]) -> Decimal {
+        splits.reduce(Decimal(1)) { $1.exDate > date ? $0 * $1.ratio : $0 }
+    }
+
+    /// Throws if a split's ex-date falls after `barStart` but before the next
+    /// bar starts (or, for the last bar, at all: it runs up to now).
+    private func rejectStraddledSplit(
+        barStart: Date, _ barStarts: [Date], _ splits: [SplitEvent], _ calendar: Calendar
+    ) throws {
+        let nextStart = barStarts.first { $0 > barStart } ?? .distantFuture
+        guard let split = splits.first(where: { $0.exDate > barStart && $0.exDate < nextStart })
+        else { return }
+        let day = calendar.dateComponents([.year, .month, .day], from: split.exDate)
+        let text = String(format: "%04d-%02d-%02d", day.year!, day.month!, day.day!)
+        throw DataSourceError.unsupportedFormat(
+            "split on \(text) falls inside a \(interval) bar; use .daily or prices: .adjusted"
+        )
+    }
+
+    /// Nearest whole number, halves away from zero.
+    private static func rounded(_ value: Decimal) -> Int {
+        var value = value
+        var result = Decimal()
+        NSDecimalRound(&result, &value, 0, .plain)
+        return Int(truncating: NSDecimalNumber(decimal: result))
     }
 
     // MARK: - Dates
