@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- Add `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), `SECURITY.md`, and
+  issue and pull request templates under `.github/`. Update
+  `CONTRIBUTING.md` and add a research-and-education disclaimer to the
+  README (apl9000/hq#859).
+
 ### Breaking changes
 
 - **AthenaCore**: `Bar.adjustmentFactor` is removed in favour of

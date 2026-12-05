@@ -3,6 +3,10 @@
 Thanks for your interest. Athena is a Swift backtesting engine maintained by
 Rives Cloud Solutions. This guide describes how to contribute productively.
 
+By taking part you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
+To report a security vulnerability, do not open a public issue; follow
+[SECURITY.md](SECURITY.md) instead.
+
 ## Ground rules
 
 1. **Correctness over cleverness.** Numerical results must match a reference
@@ -19,8 +23,8 @@ Rives Cloud Solutions. This guide describes how to contribute productively.
 
 ```bash
 # 1. Fork and clone
-git clone https://github.com/<you>/Athena.git
-cd Athena
+git clone https://github.com/<you>/athena.git
+cd athena
 
 # 2. Build
 swift build
@@ -31,12 +35,24 @@ swift test
 # 4. Run the coverage gate (required before submitting a PR)
 ./scripts/coverage.sh
 
-# 5. Run the example end-to-end (optional but recommended)
-mkdir -p data
-curl -L 'https://query1.finance.yahoo.com/v7/finance/download/SPY?period1=1577836800&period2=1735689600&interval=1d&events=history' \
-  -o data/SPY.csv
+# 5. Run an example end-to-end (optional but recommended).
+#    Put daily SPY history at ./data/SPY.csv first; see the README's
+#    Quick start for one way to fetch it.
 swift run MACrossoverExample
 ```
+
+`make build`, `make test`, and `make coverage` wrap the same commands.
+
+## Opening a pull request
+
+1. Create a branch from `main` in your fork.
+2. Make your change, with tests.
+3. Run the checklist below.
+4. Push the branch and open a pull request against `apl9000/athena:main`.
+   The pull request template asks for a summary, how you tested the change,
+   and the checklist.
+5. CI builds and tests on macOS and Linux and enforces the coverage gate. All
+   checks must pass before the pull request can be merged.
 
 ## Pull request checklist
 
@@ -67,17 +83,16 @@ docs: clarify indicator warmup semantics
 
 ## Reporting bugs
 
-Open an issue with:
+Open an issue using the **Bug report** template, with:
 
 - Swift version (`swift --version`)
-- macOS version
+- OS and version (macOS or Linux)
 - Minimal reproducer (a small `main.swift` is best)
 - Expected vs actual behavior
 
 ## Scope
 
-v0.1 is intentionally narrow: incremental indicators, single-symbol or simple
-multi-symbol backtests on daily bars, CSV input, simulated broker, simple
-commission/slippage models. See the README for what's in vs out of scope.
+See the README's Status section for what the current release covers and what
+is planned.
 
 If you're unsure whether a contribution fits, open an issue first.
