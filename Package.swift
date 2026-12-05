@@ -131,6 +131,13 @@ let package = Package(
             path: "Examples/MLXSweep"
         ),
 
+        // Opt-in: calls Yahoo Finance over the network. Built in CI, never run.
+        .executableTarget(
+            name: "YahooFetchExample",
+            dependencies: ["AthenaCore", "AthenaData"],
+            path: "Examples/YahooFetch"
+        ),
+
         // MARK: - Tests
         .testTarget(name: "AthenaCoreTests", dependencies: ["AthenaCore"]),
         .testTarget(

@@ -54,3 +54,30 @@ public struct NoCorporateActions: CorporateActionSource {
         []
     }
 }
+
+/// Corporate actions held in memory, for example the output of a vendor
+/// adapter such as `YahooDataSource.corporateActions(for:from:to:)`.
+///
+/// An event matches when its symbol is the requested symbol and its `exDate`
+/// falls on the same calendar day as the requested date in `timeZone`
+/// (default: America/New_York), the same rule `CSVCorporateActionSource` uses.
+public struct InMemoryCorporateActionSource: CorporateActionSource {
+    public let events: [CorporateActionEvent]
+    public let timeZone: TimeZone
+
+    public init(
+        _ events: [CorporateActionEvent],
+        timeZone: TimeZone = TimeZone(identifier: "America/New_York")!
+    ) {
+        self.events = events
+        self.timeZone = timeZone
+    }
+
+    public func actions(for symbol: Symbol, on date: Date) async -> [CorporateActionEvent] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return events.filter {
+            $0.symbol == symbol && calendar.isDate($0.exDate, inSameDayAs: date)
+        }
+    }
+}
