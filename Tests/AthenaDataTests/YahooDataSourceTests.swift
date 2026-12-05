@@ -585,6 +585,8 @@ private extension Data {
         guard let range = text.range(of: #""adjclose":[{"adjclose":"#) else { return self }
         let tail = text[range.upperBound...]
         let end = tail.firstIndex(of: "]")!
-        return Data((text[..<range.upperBound] + array + tail[tail.index(after: end)...]).utf8)
+        let head = String(text[..<range.upperBound])
+        let rest = String(tail[tail.index(after: end)...])
+        return Data((head + array + rest).utf8)
     }
 }
