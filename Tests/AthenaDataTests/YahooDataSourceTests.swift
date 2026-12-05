@@ -78,6 +78,13 @@ final class YahooDataSourceTests: XCTestCase {
 
     private func dec(_ s: String) -> Decimal { Decimal(string: s)! }
 
+    private func pinned20(_ value: Decimal) -> String {
+        var value = value
+        var result = Decimal()
+        NSDecimalRound(&result, &value, 20, .plain)
+        return "\(result)"
+    }
+
     private func source(
         _ transport: MockTransport,
         prices: PriceBasis = .raw,
@@ -361,10 +368,16 @@ final class YahooDataSourceTests: XCTestCase {
                 for: aapl,
                 from: Date(timeIntervalSince1970: 0), to: Date(timeIntervalSince1970: 2_000_000_000)
             )
+            // Decimal division and multiplication differ in the last of 38
+            // digits across Foundation builds, so pin 20 decimal places.
             let rows = bars.map {
-                "\(Int($0.timestamp.timeIntervalSince1970)) \($0.open) \($0.high) \($0.low) \($0.close) \($0.volume)"
+                "\(Int($0.timestamp.timeIntervalSince1970)) \(pinned20($0.open)) \(pinned20($0.high)) \(pinned20($0.low)) \(pinned20($0.close)) \($0.volume)"
             }
-            XCTAssertEqual(rows, expected, name)
+            let expectedRows = expected.map { row -> String in
+                let f = row.split(separator: " ").map(String.init)
+                return ([f[0]] + f[1...4].map { pinned20(dec($0)) } + [f[5]]).joined(separator: " ")
+            }
+            XCTAssertEqual(rows, expectedRows, name)
         }
     }
 
