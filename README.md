@@ -4,6 +4,9 @@
 
 Athena is an open-source Swift quant library. It works standalone.
 
+> **Disclaimer:** Athena is for research and education only. It is not
+> financial advice, and it comes with no warranty (see [LICENSE](LICENSE)).
+
 ## Status
 
 **v0.5 — MLX vectorized engine.** Adds the `AthenaMLX` module with `MLXBacktestRunner` — a `BacktestRunner` that routes eligible cells through a pure-Swift vectorized fill simulator instead of the actor-based event loop, cutting per-cell overhead for large parameter sweeps. Cells where the strategy conforms to `VectorizableStrategy`, the config uses `NoTaxes` and `NoCorporateActions`, and the bar sequence covers a single symbol take the fast path; all others fall back silently to `EventDrivenRunner` per cell — no strategy changes, no platform guards, no API changes. The `VectorizableStrategy` protocol lets strategies express their signal logic as a single `[Bool]` array; vectorized SMA, EMA, RSI, and Bollinger Bands are included in `AthenaMLX`. A `SignalFilter` protocol (`DebounceFilter` built-in) lets you post-process signals before they reach the fill simulator. Switching from `EventDrivenRunner` to `MLXBacktestRunner` is a one-line change to `Sweep.init`. MLX GPU tensor dispatch (Apple Silicon) is planned for a future release; the current fast path runs on all platforms.
@@ -223,6 +226,12 @@ AthenaMLX          MLXBacktestRunner (vectorized fast path), VectorizedFillSimul
 ```
 
 Each module is a separate library product so downstream code imports only what it needs.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to build, test, and open a pull
+request. Everyone taking part agrees to the [Code of Conduct](CODE_OF_CONDUCT.md).
+Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
