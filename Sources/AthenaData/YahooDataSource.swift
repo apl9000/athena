@@ -259,7 +259,7 @@ public struct YahooDataSource: DataSource {
         barStart: Date, _ splits: [SplitEvent], _ calendar: Calendar
     ) throws {
         let component: Calendar.Component = interval == .monthly ? .month : .weekOfYear
-        let barEnd = calendar.dateInterval(of: component, for: barStart)?.end ?? barStart
+        let barEnd = calendar.dateInterval(of: component, for: barStart)!.end
         let nextStart = min(barEnd, now())
         guard let split = splits.first(where: { $0.exDate > barStart && $0.exDate < nextStart })
         else { return }
