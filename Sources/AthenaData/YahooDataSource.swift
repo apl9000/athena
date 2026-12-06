@@ -96,7 +96,6 @@ public struct YahooDataSource: DataSource {
         let calendar = tradingCalendar
         // Only `.raw` bars are un-adjusted; `.adjusted` never reads splits.
         let splits = prices == .raw ? try splitEvents(in: result, calendar) : []
-        let barStarts = timestamps.map { tradingDay($0, calendar) }.sorted()
         var bars: [Bar] = []
         bars.reserveCapacity(n)
         for i in 0..<n {
@@ -117,7 +116,7 @@ public struct YahooDataSource: DataSource {
                 (o, h, l, c) = adjusted
             } else {
                 if interval != .daily {
-                    try rejectStraddledSplit(barStart: date, barStarts, splits, calendar)
+                    try rejectStraddledSplit(barStart: date, splits, calendar)
                 }
                 let f = Self.splitFactor(after: date, splits)
                 (o, h, l, c) = (o * f, h * f, l * f, c * f)
@@ -235,7 +234,10 @@ public struct YahooDataSource: DataSource {
     private func splitEvents(
         in result: Payload.Result, _ calendar: Calendar
     ) throws -> [SplitEvent] {
-        try (result.events?.splits ?? [:]).values.sorted { $0.date < $1.date }.map { split in
+        let cutoff = now()
+        return try (result.events?.splits ?? [:]).values
+            .filter { Date(timeIntervalSince1970: TimeInterval($0.date)) <= cutoff }
+            .sorted { $0.date < $1.date }.map { split in
             guard split.numerator > 0, split.denominator > 0 else {
                 throw DataSourceError.unexpectedPayload(
                     "split at \(split.date) has ratio \(split.numerator):\(split.denominator)"
@@ -251,12 +253,14 @@ public struct YahooDataSource: DataSource {
         splits.reduce(Decimal(1)) { $1.exDate > date ? $0 * $1.ratio : $0 }
     }
 
-    /// Throws if a split's ex-date falls after `barStart` but before the next
-    /// bar starts (or, for the last bar, at all: it runs up to now).
+    /// Throws if a split's ex-date falls after `barStart` but before the bar's
+    /// week or month ends (capped at now).
     private func rejectStraddledSplit(
-        barStart: Date, _ barStarts: [Date], _ splits: [SplitEvent], _ calendar: Calendar
+        barStart: Date, _ splits: [SplitEvent], _ calendar: Calendar
     ) throws {
-        let nextStart = barStarts.first { $0 > barStart } ?? .distantFuture
+        let component: Calendar.Component = interval == .monthly ? .month : .weekOfYear
+        let barEnd = calendar.dateInterval(of: component, for: barStart)?.end ?? barStart
+        let nextStart = min(barEnd, now())
         guard let split = splits.first(where: { $0.exDate > barStart && $0.exDate < nextStart })
         else { return }
         let day = calendar.dateComponents([.year, .month, .day], from: split.exDate)
