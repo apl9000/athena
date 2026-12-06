@@ -116,11 +116,15 @@ let adjusted = YahooDataSource(prices: .adjusted, interval: .weekly)
 - Errors: `DataSourceError.rateLimited` (HTTP 429), `.httpStatus(code)`,
   `.symbolNotFound(symbol)` and `.unexpectedPayload(message)` when the
   response shape changes. Nothing is retried; the caller decides.
-- **Caveat:** Yahoo's `close` is already split-adjusted, and its dividend
-  amounts are too. `.raw` bars from Yahoo are therefore not as-traded across
-  a split, and running them with Yahoo's split events applies each split
-  twice. For split-safe history, use `prices: .adjusted` with
-  `NoCorporateActions`.
+- `.raw` Yahoo bars are as traded; Yahoo's split adjustment is undone using
+  split events through today. Each request therefore runs from `from` to
+  today, even when `to` is in the past. Dividends from `corporateActions` are
+  the amounts actually paid, so `.raw` bars and Yahoo's events mean the same
+  as `CSVDataSource` raw bars and their events.
+- A weekly or monthly bar whose period contains a split mixes pre- and
+  post-split prices. `.raw` requests throw
+  `DataSourceError.unsupportedFormat` for such a bar; use `.daily` or
+  `prices: .adjusted`.
 - Requests send a generic `User-Agent: Athena` and nothing else about you.
 
 `swift run YahooFetchExample [SYMBOL] [yyyy-MM-dd]` fetches daily bars and

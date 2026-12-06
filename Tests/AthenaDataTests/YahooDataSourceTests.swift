@@ -1,5 +1,7 @@
 import XCTest
 import AthenaCore
+import AthenaBrokers
+import AthenaBacktest
 @testable import AthenaData
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -76,14 +78,28 @@ final class YahooDataSourceTests: XCTestCase {
 
     private func dec(_ s: String) -> Decimal { Decimal(string: s)! }
 
+    private func pinned20(_ value: Decimal) -> String {
+        var value = value
+        var result = Decimal()
+        NSDecimalRound(&result, &value, 20, .plain)
+        return "\(result)"
+    }
+
     private func source(
         _ transport: MockTransport,
         prices: PriceBasis = .raw,
         interval: YahooDataSource.Interval = .daily,
-        timeZone: TimeZone = newYork
+        timeZone: TimeZone = newYork,
+        now: Date = pinnedNow
     ) -> YahooDataSource {
-        YahooDataSource(prices: prices, interval: interval, timeZone: timeZone, transport: transport)
+        YahooDataSource(
+            prices: prices, interval: interval, timeZone: timeZone, transport: transport,
+            now: { now }
+        )
     }
+
+    /// The clock every test source reads, so request URLs stay deterministic.
+    private static let pinnedNow = Date(timeIntervalSince1970: 1_800_000_000)
 
     private var augFrom: Date { day(2020, 8, 3) }
     private var sepTo: Date { day(2020, 9, 4) }
@@ -148,9 +164,9 @@ final class YahooDataSourceTests: XCTestCase {
         XCTAssertEqual(request.url.path, "/v8/finance/chart/AAPL")
         XCTAssertEqual(queryItems(request.url), [
             "period1": String(Int(augFrom.timeIntervalSince1970)),
-            // One day past `to`: Yahoo stamps a daily bar at the market open,
-            // after midnight, so the bar dated `to` must still be in range.
-            "period2": String(Int(sepTo.timeIntervalSince1970) + 86_400),
+            // One day past `now`, not `to`: splits after `to` still change
+            // Yahoo's bars inside the window, so they must be in the response.
+            "period2": String(1_800_000_000 + 86_400),
             "interval": "1d",
             "events": "div,splits",
             "includeAdjustedClose": "true",
@@ -187,23 +203,26 @@ final class YahooDataSourceTests: XCTestCase {
             day(2020, 8, 3), day(2020, 8, 10), day(2020, 8, 17),
             day(2020, 8, 24), day(2020, 8, 31),
         ])
-        XCTAssertEqual(weeks.first?.close, dec("111.11250305175781"))
+        // Weeks before the 2020-08-31 split are un-adjusted (x4); the week
+        // that starts on the ex-date is already post-split.
+        XCTAssertEqual(weeks.first?.close, dec("111.11250305175781") * 4)
+        XCTAssertEqual(weeks.first?.volume, 1_003_474_000 / 4)
+        XCTAssertEqual(weeks.last?.close, dec("120.95999908447266"))
 
+        // August 2020 straddles the split, so the raw window stops at July.
         let monthly = MockTransport(body: try fixture("aapl-1mo"))
         let months = try await source(monthly, interval: .monthly)
-            .bars(for: aapl, from: day(2020, 7, 1), to: day(2020, 9, 30))
+            .bars(for: aapl, from: day(2020, 7, 1), to: day(2020, 7, 31))
         XCTAssertEqual(queryItems(try XCTUnwrap(monthly.requests.first?.url))["interval"], "1mo")
-        XCTAssertEqual(months.map(\.timestamp), [day(2020, 7, 1), day(2020, 8, 1), day(2020, 9, 1)])
-        XCTAssertEqual(months.map(\.close), [
-            dec("106.26000213623047"), dec("129.0399932861328"), dec("115.80999755859375"),
-        ])
+        XCTAssertEqual(months.map(\.timestamp), [day(2020, 7, 1)])
+        XCTAssertEqual(months.map(\.close), [dec("106.26000213623047") * 4])
 
         XCTAssertEqual(YahooDataSource.Interval.daily.rawValue, "1d")
     }
 
     // MARK: - Pricing
 
-    func testRawBarsAreEmittedAsIs() async throws {
+    func testRawBarsAreAsTraded() async throws {
         let transport = MockTransport(body: try fixture("aapl-1d"))
         let bars = try await source(transport).bars(for: aapl, from: augFrom, to: sepTo)
 
@@ -211,20 +230,155 @@ final class YahooDataSourceTests: XCTestCase {
         XCTAssertEqual(bars.map(\.timestamp), bars.map(\.timestamp).sorted())
         XCTAssertTrue(bars.allSatisfy { $0.priceBasis == .raw && $0.symbol == aapl })
 
+        // Before the 2020-08-31 4:1 split Yahoo's bars are divided by 4 and
+        // its volume multiplied by 4; `.raw` undoes both.
         let first = try XCTUnwrap(bars.first)
         XCTAssertEqual(first.timestamp, augFrom)
-        XCTAssertEqual(first.open, dec("108.19999694824219"))
-        XCTAssertEqual(first.high, dec("111.63749694824219"))
-        XCTAssertEqual(first.low, dec("107.89250183105469"))
-        XCTAssertEqual(first.close, dec("108.9375"))
-        XCTAssertEqual(first.volume, 308_151_200)
+        XCTAssertEqual(first.open, dec("108.19999694824219") * 4)
+        XCTAssertEqual(first.high, dec("111.63749694824219") * 4)
+        XCTAssertEqual(first.low, dec("107.89250183105469") * 4)
+        XCTAssertEqual(first.close, dec("108.9375") * 4)
+        XCTAssertLessThanOrEqual(abs(first.close - dec("435.75")), dec("0.05"))
+        XCTAssertEqual(first.volume, 308_151_200 / 4)
 
         // 2020-08-10: low is the JSON literal `110.0`.
         let aug10 = try XCTUnwrap(bars.first { $0.timestamp == day(2020, 8, 10) })
-        XCTAssertEqual(aug10.low, 110)
+        XCTAssertEqual(aug10.low, 440)
+
+        // The last pre-split bar is scaled; the bar on the ex-date is not.
+        let aug28 = try XCTUnwrap(bars.first { $0.timestamp == day(2020, 8, 28) })
+        XCTAssertEqual(aug28.close, dec("124.80750274658203") * 4)
+        let aug31 = try XCTUnwrap(bars.first { $0.timestamp == day(2020, 8, 31) })
+        XCTAssertEqual(aug31.close, dec("129.0399932861328"))
 
         XCTAssertEqual(bars.last?.timestamp, sepTo)
         XCTAssertEqual(bars.last?.close, dec("120.95999908447266"))
+    }
+
+    func testRawBarsApplySplitsAfterTo() async throws {
+        // The window ends 2020-08-21; the split on 2020-08-31 is past `to`
+        // but Yahoo's bars inside the window are still divided by 4.
+        let transport = MockTransport(body: try fixture("aapl-1d"))
+        let bars = try await source(transport).bars(for: aapl, from: augFrom, to: day(2020, 8, 21))
+        XCTAssertEqual(bars.last?.timestamp, day(2020, 8, 21))
+        XCTAssertEqual(bars.last?.close, dec("124.37000274658203") * 4)
+        XCTAssertEqual(bars.first?.close, dec("108.9375") * 4)
+    }
+
+    func testRawSplitFactorsCompoundAndReverse() async throws {
+        let t0 = 1_596_461_400  // 2020-08-03 09:30 New York
+        let d = 86_400
+        // 2:1 on day 2, 3:2 on day 4 (in reverse key order to prove sorting).
+        let events = """
+        {"splits":{"b":{"date":\(t0 + 4 * d),"numerator":3,"denominator":2},\
+        "a":{"date":\(t0 + 2 * d),"numerator":2,"denominator":1}}}
+        """
+        let transport = MockTransport(body: chart([
+            (t0,         "10", "12", "9", "11", "6", "1"),
+            (t0 + 2 * d, "10", "12", "9", "11", "6", "1"),
+            (t0 + 3 * d, "10", "12", "9", "11", "5", "1"),
+            (t0 + 4 * d, "10", "12", "9", "11", "6", "1"),
+        ], events: events))
+        let bars = try await source(transport).bars(for: aapl, from: augFrom, to: sepTo)
+        XCTAssertEqual(bars.map(\.open), [30, 15, 15, 10])
+        XCTAssertEqual(bars.map(\.high), [36, 18, 18, 12])
+        XCTAssertEqual(bars.map(\.low), [27, dec("13.5"), dec("13.5"), 9])
+        XCTAssertEqual(bars.map(\.close), [33, dec("16.5"), dec("16.5"), 11])
+        // 6/3 = 2, 6/1.5 = 4, 5/1.5 = 3.33 -> 3, 6/1 = 6.
+        XCTAssertEqual(bars.map(\.volume), [2, 4, 3, 6])
+
+        // A 1:10 reverse split scales earlier prices down and volume up.
+        let reverse = MockTransport(body: chart([
+            (t0,     "10", "12", "9", "11", "7", "1"),
+            (t0 + d, "100", "120", "90", "110", "1", "1"),
+        ], events: #"{"splits":{"a":{"date":\#(t0 + d),"numerator":1,"denominator":10}}}"#))
+        let reversed = try await source(reverse).bars(for: aapl, from: augFrom, to: sepTo)
+        XCTAssertEqual(reversed.map(\.close), [dec("1.1"), 110])
+        XCTAssertEqual(reversed.map(\.volume), [70, 1])
+
+        // Volume rounds to the nearest share: 5 / 2 = 2.5 -> 3.
+        let half = MockTransport(body: chart([
+            (t0, "1", "1", "1", "1", "5", "1"),
+        ], events: #"{"splits":{"a":{"date":\#(t0 + d),"numerator":2,"denominator":1}}}"#))
+        let halves = try await source(half).bars(for: aapl, from: augFrom, to: sepTo)
+        XCTAssertEqual(halves.map(\.volume), [3])
+    }
+
+    func testRawWeeklyOrMonthlyBarStraddlingASplitThrows() async throws {
+        // AAPL's 2020-08-31 split falls inside the August monthly bar.
+        let monthly = MockTransport(body: try fixture("aapl-1mo"))
+        await assertThrows(.unsupportedFormat(
+            "split on 2020-08-31 falls inside a monthly bar; use .daily or prices: .adjusted"
+        )) {
+            _ = try await self.source(monthly, interval: .monthly)
+                .bars(for: self.aapl, from: self.day(2020, 7, 1), to: self.day(2020, 9, 30))
+        }
+
+        // A split on a Wednesday inside a weekly bar.
+        let monday = 1_596_461_400  // 2020-08-03
+        let d = 86_400
+        let midWeek = #"{"splits":{"a":{"date":\#(monday + 2 * d),"numerator":2,"denominator":1}}}"#
+        let weekly = MockTransport(body: chart([
+            (monday,         "1", "1", "1", "1", "1", "1"),
+            (monday + 7 * d, "1", "1", "1", "1", "1", "1"),
+        ], events: midWeek))
+        await assertThrows(.unsupportedFormat(
+            "split on 2020-08-05 falls inside a weekly bar; use .daily or prices: .adjusted"
+        )) {
+            _ = try await self.source(weekly, interval: .weekly)
+                .bars(for: self.aapl, from: self.augFrom, to: self.sepTo)
+        }
+
+        // The last bar in the response runs up to now, so a later split
+        // inside it straddles it too.
+        let lastWeek = MockTransport(body: chart([
+            (monday, "1", "1", "1", "1", "1", "1"),
+        ], events: midWeek))
+        await assertThrows(.unsupportedFormat(
+            "split on 2020-08-05 falls inside a weekly bar; use .daily or prices: .adjusted"
+        )) {
+            _ = try await self.source(lastWeek, interval: .weekly)
+                .bars(for: self.aapl, from: self.augFrom, to: self.sepTo)
+        }
+
+        // Adjusted weekly and monthly bars, and daily raw bars, never throw.
+        let adjusted = try await source(monthly, prices: .adjusted, interval: .monthly)
+            .bars(for: aapl, from: day(2020, 7, 1), to: day(2020, 9, 30))
+        XCTAssertEqual(adjusted.count, 3)
+        let adjustedWeeks = try await source(weekly, prices: .adjusted, interval: .weekly)
+            .bars(for: aapl, from: augFrom, to: sepTo)
+        XCTAssertEqual(adjustedWeeks.count, 2)
+        let daily = try await source(weekly).bars(for: aapl, from: augFrom, to: sepTo)
+        XCTAssertEqual(daily.map(\.close), [2, 1])
+    }
+
+    func testAdjustedOutputIsPinned() async throws {
+        // Recorded from the pre-hq#932 implementation: un-adjusting `.raw`
+        // bars must not move `.adjusted` output by a single digit.
+        // Rows are `epoch open high low close volume`.
+        let pinned: [(String, YahooDataSource.Interval, [String])] = [
+            ("aapl-1d", .daily, Self.pinnedAdjustedDaily),
+            ("aapl-1wk", .weekly, Self.pinnedAdjustedWeekly),
+            ("aapl-1mo", .monthly, Self.pinnedAdjustedMonthly),
+        ]
+        for (name, interval, expected) in pinned {
+            let bars = try await source(
+                MockTransport(body: try fixture(name)), prices: .adjusted, interval: interval
+            ).bars(
+                for: aapl,
+                from: Date(timeIntervalSince1970: 0), to: Date(timeIntervalSince1970: 2_000_000_000)
+            )
+            // Decimal division and multiplication differ in the last of 38
+            // digits across Foundation builds, so pin 20 decimal places.
+            let rows = bars.map {
+                "\(Int($0.timestamp.timeIntervalSince1970)) \(pinned20($0.open)) \(pinned20($0.high)) \(pinned20($0.low)) \(pinned20($0.close)) \($0.volume)"
+            }
+            let expectedRows = expected.map { row -> String in
+                let f = row.split(separator: " ").map(String.init)
+                return ([f[0]] + f[1...4].map { pinned20(dec($0)) } + [f[5]]).joined(separator: " ")
+            }
+            XCTAssertEqual(rows, expectedRows, name)
+        }
     }
 
     func testAdjustedBarsScaleOHLCByAdjCloseOverClose() async throws {
@@ -338,7 +492,9 @@ final class YahooDataSourceTests: XCTestCase {
         XCTAssertEqual(events, [
             CorporateActionEvent(
                 symbol: aapl, exDate: day(2020, 8, 7),
-                action: .cashDividend(perShare: Money(dec("0.205"), .usd))
+                // Yahoo reports 0.205, divided by the later 4:1 split;
+                // AAPL actually paid 0.82.
+                action: .cashDividend(perShare: Money(dec("0.82"), .usd))
             ),
             CorporateActionEvent(symbol: aapl, exDate: day(2020, 8, 31), action: .split(ratio: 4)),
         ])
@@ -373,11 +529,58 @@ final class YahooDataSourceTests: XCTestCase {
         let mixed = try await source(MockTransport(body: chart([], events: events)))
             .corporateActions(for: aapl, from: augFrom, to: sepTo)
         XCTAssertEqual(mixed.map(\.action), [
-            .cashDividend(perShare: Money(dec("0.25"), .usd)),
+            // Un-adjusted by both later splits (0.1 x 1.5); the same-day
+            // split does not touch the 0.5 dividend.
+            .cashDividend(perShare: Money(dec("0.0375"), .usd)),
             .split(ratio: dec("0.1")),
             .cashDividend(perShare: Money(dec("0.5"), .usd)),
             .split(ratio: dec("1.5")),
         ])
+    }
+
+    func testCorporateActionsApplySplitsAfterTo() async throws {
+        // The window ends before the split, but the dividend is still as paid.
+        let events = try await source(MockTransport(body: try fixture("aapl-1d")))
+            .corporateActions(for: aapl, from: augFrom, to: day(2020, 8, 21))
+        XCTAssertEqual(events.map(\.action), [.cashDividend(perShare: Money(dec("0.82"), .usd))])
+    }
+
+    func testRawBarsWithYahooCorporateActionsDoNotDoubleCountTheSplit() async throws {
+        let yahoo = source(MockTransport(body: try fixture("aapl-1d")))
+        let bars = try await yahoo.bars(for: aapl, from: augFrom, to: sepTo)
+        let events = try await yahoo.corporateActions(for: aapl, from: augFrom, to: sepTo)
+
+        /// Buys 100 shares on the first bar (2020-08-03) and holds.
+        struct BuyOnce: Strategy {
+            actor Flag { var done = false; func set() { done = true } }
+            let symbol: Symbol
+            let bought = Flag()
+            func onBar(_ bar: Bar, context: StrategyContext) async throws {
+                guard await !bought.done else { return }
+                _ = try await context.buy(symbol, quantity: 100)
+                await bought.set()
+            }
+        }
+        let config = BacktestConfig(
+            startDate: augFrom, endDate: sepTo, initialCash: .usd(100_000),
+            commission: FreeCommission(currency: .usd), slippage: NoSlippage(),
+            corporateActions: InMemoryCorporateActionSource(events)
+        )
+        let result = try await BacktestEngine(
+            config: config, strategy: BuyOnce(symbol: aapl), bars: bars
+        ).run()
+
+        XCTAssertEqual(result.snapshots.last?.positions[aapl], 400)
+
+        // Across the ex-date, equity may move by at most that day's price
+        // move. Yahoo's own split-adjusted closes are continuous, so they
+        // give the day's move independently of the bars under test:
+        // 124.8075 -> 129.04, about +3.4%. Double-counting gives about +38%.
+        let before = try XCTUnwrap(result.snapshots.first { $0.timestamp == day(2020, 8, 28) })
+        let after = try XCTUnwrap(result.snapshots.first { $0.timestamp == day(2020, 8, 31) })
+        let priceMove = abs(dec("129.0399932861328") / dec("124.80750274658203") - 1)
+        let equityMove = abs(after.totalValue.amount / before.totalValue.amount - 1)
+        XCTAssertLessThanOrEqual(equityMove, priceMove, "equity moved \(equityMove) on the ex-date")
     }
 
     func testCorporateActionsWithoutEventsAreEmpty() async throws {
@@ -514,10 +717,17 @@ final class YahooDataSourceTests: XCTestCase {
 
     func testCorporateActionSchemaDrift() async throws {
         let t = 1_596_807_000
-        let zeroDenominator = #"{"splits":{"a":{"date":\#(t),"numerator":4,"denominator":0}}}"#
-        await assertThrows(.unexpectedPayload("")) {
-            _ = try await self.source(MockTransport(body: self.chart([], events: zeroDenominator)))
-                .corporateActions(for: self.aapl, from: self.augFrom, to: self.sepTo)
+        for (numerator, denominator) in [(4, 0), (0, 1)] {
+            let badSplit = #"{"splits":{"a":{"date":\#(t),"numerator":\#(numerator),"denominator":\#(denominator)}}}"#
+            let body = chart([(t - 86_400, "1", "1", "1", "1", "1", "1")], events: badSplit)
+            await assertThrows(.unexpectedPayload("")) {
+                _ = try await self.source(MockTransport(body: body))
+                    .corporateActions(for: self.aapl, from: self.augFrom, to: self.sepTo)
+            }
+            await assertThrows(.unexpectedPayload("")) {
+                _ = try await self.source(MockTransport(body: body))
+                    .bars(for: self.aapl, from: self.augFrom, to: self.sepTo)
+            }
         }
 
         let dividend = #"{"dividends":{"a":{"amount":1,"date":\#(t)}}}"#
@@ -542,6 +752,7 @@ final class YahooDataSourceTests: XCTestCase {
         XCTAssertEqual(source.interval, .daily)
         XCTAssertEqual(source.timeZone, Self.newYork)
         XCTAssertTrue(source.transport is URLSessionTransport)
+        XCTAssertLessThan(abs(source.now().timeIntervalSinceNow), 60, "defaults to the system clock")
     }
 
     // MARK: - Live smoke test (opt-in, never in CI)
@@ -565,6 +776,50 @@ final class YahooDataSourceTests: XCTestCase {
             XCTAssertTrue(bar.timestamp >= from.addingTimeInterval(-86_400) && bar.timestamp <= to)
         }
     }
+
+    // MARK: - Pinned `.adjusted` output
+
+    private static let pinnedAdjustedDaily: [String] = [
+        "1596427200 104.592505924775557710507207401032702236 107.915396398500815886066587779690189327 104.295262987868102975271622203098106711 105.305419921875 308151200",
+        "1596513600 105.493904676617684211137832484692307042 107.096143022364338307936714279161073155 104.773741123583349726972119129704915141 106.00865173339844 173071600",
+        "1596600000 105.730739552051689548901325596252129471 106.711897776704884378152963182318228278 105.266740020308464918494151438724361157 106.39289855957031 121776800",
+        "1596686400 106.724000941175900589323399182409060374 110.597887141357478966699616151404683394 106.136757284900069500517719381620728285 110.10488891601562 202428800",
+        "1596772800 109.62796567745043594463037533269006201 110.083115863910367599935394765145267453 106.807495931483921524700527902153727648 107.6015853881836 198045600",
+        "1597032000 109.042091839621407705962195116816476583 110.17996743835915034250103806208720743 106.524247468041353441550328656783678593 109.16556549072266 212403600",
+        "1597118400 108.431964749374552546098632812500114284 108.928267780723311336832798549107199999 105.659911283094963199689941406250057142 105.91896057128906 187902400",
+        "1597204800 107.005987935314620936555515552430500223 109.695728088533939721593563168502905968 106.812310508191393651886555026183241922 109.43910217285156 165598000",
+        "1597291200 110.814248187896896912007916294045564136 112.375799467322612121280455653746241343 110.327623787752613727529381633943632147 111.37592315673828 210082000",
+        "1597377600 111.201591289964334547359104957881363857 111.366217838790063499678545446940196034 109.47299036233380214819957803100122024 111.27664184570312 165565200",
+        "1597636800 112.395187340307448397998206322340181036 112.419398874480437178458776950254656164 110.361544071265330422652670857115417524 110.98616027832031 119561600",
+        "1597723200 110.739191790340033267897280439807030827 112.334633216012032276906435911303407247 110.405091914592090147405431488515738236 111.91095733642578 105633600",
+        "1597809600 112.317688382745667634148495266702600524 113.460403091090911934228838668520006181 111.956960985336765852904612384802635174 112.05137634277344 145538000",
+        "1597896000 112.09254113567576752221778986719588448 114.65154541384938632286142658970671353 112.075592326021793557391187256144141364 114.53775787353516 126907200",
+        "1597982400 115.494036378656352118265300136586732107 120.921932642551573441215994562171649006 115.4819343094238753404834311881328004 120.44015502929688 338054800",
+        "1598241600 124.630919326425168749857371549382253791 124.715663373020640031940227304913120047 120.021330820844851301468047100138422643 121.88066101074219 345937600",
+        "1598328000 120.757301600386019486263936386617709506 121.2245537578936239789747893268430933 119.164276289851164323506930377842911032 120.88076782226562 211495600",
+        "1598414400 122.192974045374340588561347075154257262 122.979800730837537642509360011168490158 121.13014922230819408297178369218831764 122.52465057373047 163022400",
+        "1598500800 123.125069019403318348271429932636585451 123.456745565268553090494395046050763444 119.919652959813887964832132820920801797 121.05995178222656 155552400",
+        "1598587200 122.030733909713742998820415140497458709 122.447146996453496626461200344533338472 120.641079633552798232108387077370631099 120.86381530761719 187630000",
+        "1598846400 123.548741914374135469441550788663438911 126.860675329159564261419730789198356931 122.01866482041301600716706930869460285 124.96260070800781 225702700",
+        "1598932800 128.56504125281041702164267957905850032 130.540589562436627151938848847232192429 126.405508979781528075804390000932587397 129.94017028808594 151948100",
+        "1599019200 133.24245903182963394493957733501461162 133.620135309762351940041788843092476209 122.987082981572161615387066793602626 127.248046875 200119000",
+        "1599105600 122.899886746848966040569316149623880757 124.768895291733125427467903455996128673 116.692427118862725403317634261885478538 117.06041717529297 257599600",
+        "1599192000 116.276031717901349033328072357209171895 119.791328435208803672528941052908833293 107.386100766223538828733636641240260603 117.13790893554688 332607200",
+    ]
+
+    private static let pinnedAdjustedWeekly: [String] = [
+        "1596427200 104.781123112717343856842997421075582642 110.797323718826859649273990385242335578 104.483344141928691507685369540923824778 107.60160064697266 1003474000",
+        "1597032000 109.04204433873956365632312206555496522 112.375772359652825788552015769711237884 105.659900659425339611975667482694457188 111.2766342163086 941551200",
+        "1597636800 112.395153046436130244904471549456294729 120.921932642551573441215994562171649006 110.361510397896564255143023606302454635 120.44015502929688 835695200",
+        "1598241600 124.630898353081919945293187168847617655 124.715642385416355626055105272689927033 119.164272871976467026289430295435075388 120.86382293701172 1063638000",
+        "1598846400 123.548716955017189050831008106922434206 133.620090867930007100310198758157320137 107.386086777738721815550910409289811851 117.13789367675781 1167976600",
+    ]
+
+    private static let pinnedAdjustedMonthly: [String] = [
+        "1593576000 88.236624556989406787171376013104662609 102.867009296506891847184486873708972604 86.172805709024361637372789587136797807 102.71717834472656 3020283200",
+        "1596254400 104.781078864966223603479262599863042849 126.860644348045632743404818499625133652 104.483300019925887333425591975570719197 124.96257019042969 4070061100",
+        "1598932800 128.565028439212943404162984055810252071 133.620087441628515387097409602773380216 99.842232482358793566828484145141644675 112.15061950683594 3885245100",
+    ]
 
     // MARK: - Utilities
 
