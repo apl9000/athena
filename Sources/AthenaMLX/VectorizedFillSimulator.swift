@@ -23,7 +23,9 @@ import AthenaBacktest
 // - Single-symbol bars only.
 // - NoTaxes regime; the caller is responsible for checking this.
 // - Whole-share quantities only.
-// - Commission currency is assumed to match the base (initialCash) currency.
+// - A non-zero commission must be in the base (initialCash) currency;
+//   otherwise `simulate` throws `BrokerError.commissionCurrencyMismatch`,
+//   exactly like SimulatedBroker (apl9000/hq#935).
 
 enum VectorizedFillSimulatorError: Error, LocalizedError {
     case signalCountMismatch(signalCount: Int, barCount: Int)
@@ -58,6 +60,8 @@ struct VectorizedFillSimulator {
     ///   - commission:  Commission model (default `FreeCommission`).
     ///   - slippage:    Slippage model (default `FixedBpsSlippage(bps: 2)`).
     /// - Returns: Fills, per-bar snapshots, and final equity.
+    /// - Throws: ``BrokerError/commissionCurrencyMismatch(commission:base:)``
+    ///   when a fill's commission is non-zero and not in `initialCash.currency`.
     func simulate(
         symbol: Symbol,
         signals: [Bool],
@@ -65,7 +69,7 @@ struct VectorizedFillSimulator {
         initialCash: Money,
         commission: any CommissionModel,
         slippage: any SlippageModel
-    ) -> SimulationResult {
+    ) throws -> SimulationResult {
         precondition(
             signals.count == bars.count,
             "VectorizedFillSimulator: signals.count (\(signals.count)) != bars.count (\(bars.count))"
@@ -97,7 +101,7 @@ struct VectorizedFillSimulator {
                 if pendingSignal != executedSignal {
                     if pendingSignal {
                         // false → true: enter long
-                        if let fill = executeBuy(
+                        if let fill = try executeBuy(
                             symbol: symbol, bar: bar,
                             cash: &cash, positionQty: &positionQty,
                             commission: commission, slippage: slippage,
@@ -108,7 +112,7 @@ struct VectorizedFillSimulator {
                         }
                     } else {
                         // true → false: exit to flat
-                        if let fill = executeSell(
+                        if let fill = try executeSell(
                             symbol: symbol, bar: bar,
                             cash: &cash, positionQty: &positionQty,
                             commission: commission, slippage: slippage,
@@ -153,7 +157,7 @@ struct VectorizedFillSimulator {
         commission: any CommissionModel,
         slippage: any SlippageModel,
         currency: Currency
-    ) -> Fill? {
+    ) throws -> Fill? {
         guard cash > 0 else { return nil }
 
         // ── Pass 1: estimate fill price and quantity without commission.
@@ -179,6 +183,7 @@ struct VectorizedFillSimulator {
         guard fillPrice2 > 0 else { return nil }
 
         let comm2 = commission.commission(for: probe2, fillPrice: fillPrice2)
+        try BrokerError.validate(commission: comm2, base: currency)
         let cashAfterComm = cash - comm2.amount
         guard cashAfterComm > 0 else { return nil }
 
@@ -190,6 +195,7 @@ struct VectorizedFillSimulator {
         let finalOrder = syntheticOrder(symbol: symbol, side: .buy, qty: qty, at: bar.timestamp)
         let finalFillPrice = slippage.fillPrice(referencePrice: bar.open, order: finalOrder, bar: bar)
         let finalComm = commission.commission(for: finalOrder, fillPrice: finalFillPrice)
+        try BrokerError.validate(commission: finalComm, base: currency)
         let totalCost = qty * finalFillPrice + finalComm.amount
         guard totalCost <= cash else { return nil }
 
@@ -222,13 +228,14 @@ struct VectorizedFillSimulator {
         commission: any CommissionModel,
         slippage: any SlippageModel,
         currency: Currency
-    ) -> Fill? {
+    ) throws -> Fill? {
         guard positionQty > 0 else { return nil }
 
         let qty = positionQty
         let sellOrder = syntheticOrder(symbol: symbol, side: .sell, qty: qty, at: bar.timestamp)
         let fillPrice = slippage.fillPrice(referencePrice: bar.open, order: sellOrder, bar: bar)
         let comm = commission.commission(for: sellOrder, fillPrice: fillPrice)
+        try BrokerError.validate(commission: comm, base: currency)
 
         let proceeds = qty * fillPrice - comm.amount
         cash += proceeds

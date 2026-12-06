@@ -8,11 +8,25 @@ public protocol Broker: Sendable {
     func openOrders() async throws -> [Order]
 }
 
-public enum BrokerError: Error, Sendable {
+public enum BrokerError: Error, Sendable, Equatable {
     case insufficientCash
     case unknownSymbol(Symbol)
     case orderNotFound(UUID)
     case rejected(reason: String)
+    /// A fill carried a non-zero commission in `commission` currency, but
+    /// the portfolio's base currency is `base`. Athena v0.x is
+    /// single-currency with no FX conversion, so the fill is not booked and
+    /// the run stops. A zero commission in any currency is allowed.
+    case commissionCurrencyMismatch(commission: Currency, base: Currency)
+}
+
+public extension BrokerError {
+    /// Throws ``BrokerError/commissionCurrencyMismatch(commission:base:)``
+    /// when `commission` is non-zero and not in `base`.
+    static func validate(commission: Money, base: Currency) throws {
+        guard commission.amount != 0, commission.currency != base else { return }
+        throw BrokerError.commissionCurrencyMismatch(commission: commission.currency, base: base)
+    }
 }
 
 // MARK: - Strategy

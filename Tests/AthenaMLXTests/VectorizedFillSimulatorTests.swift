@@ -63,12 +63,12 @@ final class VectorizedFillSimulatorFillTests: XCTestCase {
     ///           ↑      ↑
     ///    bar[1]=T→buy at bar[2].open
     ///                  bar[3]=F→sell at bar[4].open
-    func test_fillsLandAtNextBarOpen_oneRoundTrip() {
+    func test_fillsLandAtNextBarOpen_oneRoundTrip() throws {
         let sym = Symbol("T")
         let bars = makeBars(5, symbol: sym, opens: [100, 101, 102, 103, 104])
         let signals = [false, true, true, false, false]
 
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym,
             signals: signals,
             bars: bars,
@@ -85,12 +85,12 @@ final class VectorizedFillSimulatorFillTests: XCTestCase {
     }
 
     /// signals[0]=T triggers the first transition; buy fills at bar[1].open.
-    func test_fillsLandAtNextBarOpen_entryOnFirstSignal() {
+    func test_fillsLandAtNextBarOpen_entryOnFirstSignal() throws {
         let sym = Symbol("T")
         let bars = makeBars(3, symbol: sym, opens: [100, 101, 102])
         let signals = [true, true, true]   // always long
 
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym,
             signals: signals,
             bars: bars,
@@ -105,10 +105,10 @@ final class VectorizedFillSimulatorFillTests: XCTestCase {
     }
 
     /// Flat throughout → no fills at all.
-    func test_alwaysFlatProducesNoFills() {
+    func test_alwaysFlatProducesNoFills() throws {
         let sym = Symbol("T")
         let bars = makeBars(5, symbol: sym)
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym,
             signals: [false, false, false, false, false],
             bars: bars,
@@ -120,11 +120,11 @@ final class VectorizedFillSimulatorFillTests: XCTestCase {
     }
 
     /// A transition on the FINAL bar has no next open and must not produce a fill.
-    func test_finalBarTransitionIsNotFilled() {
+    func test_finalBarTransitionIsNotFilled() throws {
         let sym = Symbol("T")
         let bars = makeBars(3, symbol: sym)
         // signals[2] = true is on the final bar — no next bar to fill at.
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym,
             signals: [false, false, true],
             bars: bars,
@@ -142,12 +142,12 @@ final class VectorizedFillSimulatorFillTests: XCTestCase {
     ///   bar[2]=F → sell at bar[3].open
     ///   bar[3]=T → buy at bar[4].open
     ///   bar[4]=F → final bar, no fill
-    func test_rapidTogglesProduceCorrectFills() {
+    func test_rapidTogglesProduceCorrectFills() throws {
         let sym = Symbol("T")
         let bars = makeBars(5, symbol: sym, opens: [100, 101, 102, 103, 104])
         let signals = [false, true, false, true, false]
 
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym,
             signals: signals,
             bars: bars,
@@ -171,10 +171,10 @@ final class VectorizedFillSimulatorFillTests: XCTestCase {
     }
 
     /// Single bar: the only signal is on the final bar — no fill possible.
-    func test_singleBar_noFills() {
+    func test_singleBar_noFills() throws {
         let sym = Symbol("T")
         let bar = makeBars(1, symbol: sym)
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym, signals: [true], bars: bar,
             initialCash: .usd(10_000), commission: FreeCommission(currency: .usd), slippage: NoSlippage()
         )
@@ -182,9 +182,9 @@ final class VectorizedFillSimulatorFillTests: XCTestCase {
     }
 
     /// Empty bars produce an empty result without crashing.
-    func test_emptyBars_noFills() {
+    func test_emptyBars_noFills() throws {
         let sym = Symbol("T")
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym, signals: [], bars: [],
             initialCash: .usd(10_000), commission: FreeCommission(currency: .usd), slippage: NoSlippage()
         )
@@ -202,11 +202,11 @@ final class VectorizedFillSimulatorEquityTests: XCTestCase {
 
     /// Buy uses all available cash (floor-shares) when FreeCommission + NoSlippage.
     /// initialCash=$10 000, open=100 → 100 shares bought.
-    func test_buyQtyUsesAllAvailableCash_noSlippageNoCommission() {
+    func test_buyQtyUsesAllAvailableCash_noSlippageNoCommission() throws {
         let sym = Symbol("T")
         // bar[0]: F, bar[1]: T → buy at bar[1].open, bar[2]: T (hold)
         let bars = makeBars(3, symbol: sym, opens: [100, 100, 100])
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym,
             signals: [false, true, true],
             bars: bars,
@@ -220,10 +220,10 @@ final class VectorizedFillSimulatorEquityTests: XCTestCase {
     }
 
     /// Sell disposes of the entire position.
-    func test_sellDisposesEntirePosition() {
+    func test_sellDisposesEntirePosition() throws {
         let sym = Symbol("T")
         let bars = makeBars(4, symbol: sym, opens: [100, 100, 100, 100])
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym,
             signals: [false, true, false, false],
             bars: bars,
@@ -244,11 +244,11 @@ final class VectorizedFillSimulatorEquityTests: XCTestCase {
 
     /// FixedBpsSlippage(bps: 10) on a buy:
     /// open=100, fillPrice = 100 * (1 + 10/10_000) = 100.1
-    func test_slippageReflectedInBuyFillPrice() {
+    func test_slippageReflectedInBuyFillPrice() throws {
         let sym = Symbol("T")
         // signals = [F, T, T] → buy at bar[1].open=100
         let bars = makeBars(3, symbol: sym, opens: [100, 100, 100])
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym,
             signals: [false, true, true],
             bars: bars,
@@ -264,14 +264,14 @@ final class VectorizedFillSimulatorEquityTests: XCTestCase {
 
     /// FixedBpsSlippage on a sell:
     /// open=100, fillPrice = 100 * (1 - 10/10_000) = 99.9
-    func test_slippageReflectedInSellFillPrice() {
+    func test_slippageReflectedInSellFillPrice() throws {
         let sym = Symbol("T")
         // signals = [F, T, F, F] with 4 bars:
         // bar[2]: signals[1]=T → BUY at bar[2].open=100
         // bar[3]: signals[2]=F → SELL at bar[3].open=100
         let bars = makeBars(4, symbol: sym, opens: [100, 100, 100, 100])
         let signals = [false, true, false, false]
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym,
             signals: signals,
             bars: bars,
@@ -289,11 +289,11 @@ final class VectorizedFillSimulatorEquityTests: XCTestCase {
     /// With initialCash=$1 000 and price=$100, no slippage:
     ///   buy at bar[2].open: floor((1000-5)/100)=9 shares, cost=900+5=905, cash left=95
     ///   sell at bar[4].open: proceeds=9*100-5=895, finalEquity=95+895=990
-    func test_fixedCommissionDeductedFromEquity() {
+    func test_fixedCommissionDeductedFromEquity() throws {
         let sym = Symbol("T")
         let bars = makeBars(5, symbol: sym, opens: [100, 100, 100, 100, 100])
         let signals = [false, true, true, false, false]
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym,
             signals: signals,
             bars: bars,
@@ -312,10 +312,10 @@ final class VectorizedFillSimulatorEquityTests: XCTestCase {
     // MARK: AC3 — snapshots and result shape
 
     /// One snapshot per bar, each with a valid totalValue.
-    func test_snapshotCountMatchesBarCount() {
+    func test_snapshotCountMatchesBarCount() throws {
         let sym = Symbol("T")
         let bars = makeBars(5, symbol: sym)
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym,
             signals: [false, true, true, false, false],
             bars: bars,
@@ -328,10 +328,10 @@ final class VectorizedFillSimulatorEquityTests: XCTestCase {
     }
 
     /// Snapshot timestamps align with bar timestamps.
-    func test_snapshotTimestampsMatchBars() {
+    func test_snapshotTimestampsMatchBars() throws {
         let sym = Symbol("T")
         let bars = makeBars(4, symbol: sym)
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym, signals: [false, false, false, false], bars: bars,
             initialCash: .usd(10_000), commission: FreeCommission(currency: .usd), slippage: NoSlippage()
         )
@@ -341,10 +341,10 @@ final class VectorizedFillSimulatorEquityTests: XCTestCase {
     }
 
     /// While flat, snapshots report full initial cash as totalValue.
-    func test_flatStrategy_snapshotEqualsInitialCash() {
+    func test_flatStrategy_snapshotEqualsInitialCash() throws {
         let sym = Symbol("T")
         let bars = makeBars(3, symbol: sym, opens: [100, 100, 100])
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym, signals: [false, false, false], bars: bars,
             initialCash: .usd(5_000), commission: FreeCommission(currency: .usd), slippage: NoSlippage()
         )
@@ -363,7 +363,7 @@ final class VectorizedFillSimulatorEquityTests: XCTestCase {
     ///   bar[1]: signals[0]=F → no fill → flat snapshot
     ///   bar[2]: signals[1]=T → BUY at bar[2].open=100 → snapshot at bar[2].close=110
     ///   bar[3]: holding → snapshot at bar[3].close=110
-    func test_longPosition_snapshotMarksToMarketAtClose() {
+    func test_longPosition_snapshotMarksToMarketAtClose() throws {
         let sym = Symbol("T")
         let base = Date(timeIntervalSince1970: 0)
         let bars: [Bar] = [
@@ -373,7 +373,7 @@ final class VectorizedFillSimulatorEquityTests: XCTestCase {
             Bar(symbol: sym, timestamp: base + 86_400 * 3,            open: 110, high: 115, low: 109, close: 110, volume: 1_000_000),
         ]
         // signals = [F, T, T, T]: signals[1]=T triggers BUY at bar[2].open=100
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym,
             signals: [false, true, true, true],
             bars: bars,
@@ -389,10 +389,10 @@ final class VectorizedFillSimulatorEquityTests: XCTestCase {
     }
 
     /// finalEquity matches the last snapshot's totalValue.
-    func test_finalEquityMatchesLastSnapshot() {
+    func test_finalEquityMatchesLastSnapshot() throws {
         let sym = Symbol("T")
         let bars = makeBars(5, symbol: sym)
-        let result = VectorizedFillSimulator().simulate(
+        let result = try VectorizedFillSimulator().simulate(
             symbol: sym, signals: [false, true, true, true, false],
             bars: bars,
             initialCash: .usd(10_000),
@@ -684,7 +684,7 @@ final class MLXRunnerErrorIsolationTests: XCTestCase {
 
     /// The error's `errorDescription` must include signal count and bar count
     /// so callers can diagnose the problem without inspecting the enum case.
-    func test_signalCountMismatch_errorDescription_isInformative() {
+    func test_signalCountMismatch_errorDescription_isInformative() throws {
         let err = VectorizedFillSimulatorError.signalCountMismatch(signalCount: 7, barCount: 10)
         let desc = err.errorDescription ?? ""
         XCTAssertTrue(desc.contains("signals.count (7)"),
