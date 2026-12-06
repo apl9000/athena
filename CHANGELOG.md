@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Testing
+
+- `scripts/coverage.sh` now requires 100% region, function and line
+  coverage on every file in `Sources/`, replacing the 90% total-line
+  threshold. One commented `EXCLUDED_FILES` list holds the exceptions
+  (`HTTPTransport.swift`, `Precondition.swift`). On failure the script lists
+  every file and metric below 100%. `COVERAGE_STRICT=0` is for local runs
+  only. Coverage counters are atomic, so concurrent sweep tests can't make
+  a covered region read as missed. New behaviour tests cover the remaining
+  edge and error paths. Unreachable branches were removed, with no change
+  to behaviour (apl9000/hq#934).
+
 ### Documentation
 
 - Add `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), `SECURITY.md`, and

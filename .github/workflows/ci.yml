@@ -3,9 +3,11 @@
 # Runs swift build + swift test on every pull request and push to main.
 #
 # Platforms:
-#   macOS — full build + test with 90% line-coverage gate (xcrun llvm-cov).
-#   Linux — build + test only; xcrun is macOS-specific so coverage runs
-#           on macOS only.
+#   macOS — full build + test with the per-file coverage gate: every file
+#           in Sources/ at 100% regions, functions and lines, except the
+#           EXCLUDED_FILES list in scripts/coverage.sh (xcrun llvm-cov).
+#           Never set COVERAGE_STRICT here; it is for local runs only.
+#   Linux — build + test only; coverage runs on macOS only.
 #
 # CD: none — Athena is an open-source library / backtest engine with no
 #     deploy target. Do NOT add speculative deploy steps here.
@@ -19,11 +21,8 @@ on:
   pull_request:
     branches: [main]
 
-env:
-  COVERAGE_THRESHOLD: "90.0"
-
 jobs:
-  # ── macOS: build + test + 90% line-coverage gate ─────────────────────────
+  # ── macOS: build + test + per-file 100% coverage gate ────────────────────
   build-test-coverage:
     name: Build, Test, Coverage Gate
     runs-on: macos-15
