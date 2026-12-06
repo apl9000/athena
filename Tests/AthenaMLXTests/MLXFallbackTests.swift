@@ -717,7 +717,7 @@ final class MLXAdjustedBarsFastPathTests: XCTestCase {
         let strategy = SignalOnlyLong()
 
         let mlx = try await MLXBacktestRunner().run(strategy: strategy, bars: bars, config: config)
-        let direct = VectorizedFillSimulator().simulate(
+        let direct = try VectorizedFillSimulator().simulate(
             symbol: sym,
             signals: strategy.signals(for: bars),
             bars: bars,

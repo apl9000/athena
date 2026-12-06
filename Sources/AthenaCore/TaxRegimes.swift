@@ -45,8 +45,9 @@ internal func makeDisposition(
 
 /// Number of calendar days between two dates (signed).
 internal func daysBetween(_ a: Date, _ b: Date) -> Int {
+    // Requesting [.day] always populates .day.
     Calendar(identifier: .gregorian)
-        .dateComponents([.day], from: a, to: b).day ?? 0
+        .dateComponents([.day], from: a, to: b).day!
 }
 
 /// Generic 30-day-window disallowance reconciler used by both wash-sale
@@ -86,7 +87,8 @@ internal func reconcileLossDisallowance(
             let days = daysBetween(d.closeDate, lot.openDate)
             guard days >= -30 && days <= 30 else { continue }
             // Only count quantity not already absorbed.
-            let availableQty = disallowedRemainingPerLot[lot.id] ?? 0
+            // Every lot in `lots` has an entry: seeded above, or set to 0 on split.
+            let availableQty = disallowedRemainingPerLot[lot.id]!
             if availableQty <= 0 { continue }
             let matchQty = min(availableQty, qtyToMatch)
             // Per-share loss disallowed = lossRemaining / qtyToMatch
