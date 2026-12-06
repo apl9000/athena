@@ -36,6 +36,17 @@ import AthenaSweep
 /// ``BacktestError/adjustedBarsWithCorporateActions(symbols:)`` before any
 /// simulation. The error is therefore identical on both runners.
 ///
+/// ## Total-return sweeps
+/// - For a **fast** total-return sweep, use `.adjusted` bars (for example
+///   `YahooDataSource(prices: .adjusted)` or `CSVDataSource(prices: .adjusted)`)
+///   with ``NoCorporateActions``. These cells take the vectorized fast path.
+/// - Raw bars with a ``CorporateActionSource`` are supported, but the fast
+///   path does not apply splits or dividends, so they run on
+///   ``EventDrivenRunner`` (correct, just slower).
+/// - The two approaches differ slightly by design: adjusted prices reinvest
+///   distributions implicitly, while raw bars plus corporate actions credit
+///   dividends as cash and keep whole shares.
+///
 /// ## v0.5 fast path
 /// For eligible cells, `MLXBacktestRunner` calls
 /// ``VectorizableStrategy/signals(for:)`` to obtain a per-bar long/flat

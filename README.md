@@ -16,7 +16,7 @@ Builds on v0.4 (`AthenaSweep` module with `Sweep`, `ParameterSpace`, `ParameterA
 ### v0.5 scope and limitations
 
 - `MLXBacktestRunner` is available on all platforms. MLX GPU tensor dispatch (Apple Silicon) is planned for a future release; the current fast path is pure Swift and runs on Linux/Intel too.
-- Fast-path eligibility: strategy must conform to `VectorizableStrategy` AND `BacktestConfig` must use `NoTaxes` and `NoCorporateActions` and be single-symbol. Non-qualifying cells fall back to `EventDrivenRunner` transparently, with no API changes.
+- Fast-path eligibility: strategy must conform to `VectorizableStrategy` AND `BacktestConfig` must use `NoTaxes` and `NoCorporateActions` and be single-symbol. Non-qualifying cells fall back to `EventDrivenRunner` transparently, with no API changes. For a fast total-return sweep, use `.adjusted` bars with `NoCorporateActions` (see [Fast total-return sweeps](#fast-total-return-sweeps)).
 - Vectorized indicators in `AthenaMLX`: SMA, EMA, RSI (Wilder's), Bollinger Bands. Strategies using MACD, ATR, or custom indicators fall back to the event-driven path automatically.
 - Long-only / flat positions only. Short positions, sized positions, and leverage are out of v0.5 scope.
 - Tax-regime sweeps (`CanadianACB`, `USWashSale`) always fall back to `EventDrivenRunner`; the vectorized path is for `NoTaxes` only.
@@ -109,6 +109,9 @@ let actions = InMemoryCorporateActionSource(events)
 let adjusted = YahooDataSource(prices: .adjusted, interval: .weekly)
 ```
 
+To sweep adjusted bars on the vectorized fast path, see
+[Fast total-return sweeps](#fast-total-return-sweeps).
+
 - Bars are dated like `CSVDataSource` bars (start of the trading day in
   America/New_York), so the two sources line up in `DataSourceValidator`.
 - Rows with a `null` price or volume (halts, holidays) are skipped.
@@ -170,6 +173,26 @@ If **any** condition is not met the cell is explicitly routed to
 `EventDrivenRunner`. The result shape and numeric values are identical to a
 direct `EventDrivenRunner` call — the fallback is fully transparent. Callers
 never need to detect or handle the dispatch themselves.
+
+### Fast total-return sweeps
+
+For a **fast** total-return sweep, use `.adjusted` bars with `NoCorporateActions`:
+
+```swift
+let bars = try await YahooDataSource(prices: .adjusted)  // or CSVDataSource(..., prices: .adjusted)
+    .bars(for: aapl, from: start, to: end)
+let config = BacktestConfig(startDate: start, endDate: end, initialCash: .usd(100_000),
+                            corporateActions: NoCorporateActions())
+let results = await Sweep(factory: factory, runner: MLXBacktestRunner(),
+                          bars: bars, config: config, space: space).run()
+```
+
+Raw bars with a `CorporateActionSource` are supported too, but the fast path
+does not apply splits or dividends, so those cells run on `EventDrivenRunner`
+(correct, just slower). The two routes differ slightly by design: adjusted
+prices reinvest distributions implicitly, while raw bars plus corporate actions
+credit dividends as cash and keep whole shares. Mixing `.adjusted` bars with a
+real `CorporateActionSource` throws `BacktestError.adjustedBarsWithCorporateActions`.
 
 **`VectorizableStrategy` opt-in.** Strategies that want to participate in
 the fast path implement `signals(for:)`:

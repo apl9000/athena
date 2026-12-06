@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issue and pull request templates under `.github/`. Update
   `CONTRIBUTING.md` and add a research-and-education disclaimer to the
   README (apl9000/hq#859).
+- Document `.adjusted` bars with `NoCorporateActions` as the fast
+  `MLXBacktestRunner` route for total-return sweeps; raw bars with a
+  `CorporateActionSource` fall back to `EventDrivenRunner` (apl9000/hq#937).
 
 ### Fixed
 

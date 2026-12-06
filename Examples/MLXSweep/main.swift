@@ -29,6 +29,9 @@ import AthenaMLX
 /// `NoCorporateActions`, and cover a single symbol run through it automatically.
 /// All others fall back to `EventDrivenRunner` per cell — no strategy changes
 /// needed, no broken builds.
+/// For a fast total-return sweep, feed `.adjusted` bars (e.g.
+/// `CSVDataSource(..., prices: .adjusted)`) with `NoCorporateActions`; raw bars
+/// with a `CorporateActionSource` fall back to `EventDrivenRunner`.
 /// MLX GPU tensor dispatch (Apple Silicon) is planned for a future release.
 
 // MARK: - Helpers

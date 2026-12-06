@@ -522,3 +522,217 @@ final class MLXFallbackSweepTests: XCTestCase {
         else { XCTFail("Cell 2 (x=2) must succeed in tax-regime fallback") }
     }
 }
+
+// MARK: - Corporate-action fallback tests
+
+/// Raw bars plus an `InMemoryCorporateActionSource` with one split and one
+/// cash dividend inside the backtest window (bars 30 and 60).
+private func makeCorporateActionConfig(bars: [Bar], symbol: Symbol) -> BacktestConfig {
+    let actions = InMemoryCorporateActionSource([
+        CorporateActionEvent(symbol: symbol, exDate: bars[30].timestamp,
+                             action: .split(ratio: 2)),
+        CorporateActionEvent(symbol: symbol, exDate: bars[60].timestamp,
+                             action: .cashDividend(perShare: .usd(1))),
+    ], timeZone: TimeZone(identifier: "UTC")!)
+    return BacktestConfig(
+        startDate: bars.first!.timestamp,
+        endDate: bars.last!.timestamp,
+        initialCash: .usd(50_000),
+        corporateActions: actions,
+        taxRegime: NoTaxes()
+    )
+}
+
+/// Verifies that a `BacktestConfig` with a real `CorporateActionSource`
+/// forces `MLXBacktestRunner` to fall back to `EventDrivenRunner` per cell,
+/// even for a `VectorizableStrategy` with `NoTaxes` on raw bars. The fast
+/// path does not apply splits or dividends by design (apl9000/hq#937); the
+/// supported fast total-return route is `.adjusted` bars + `NoCorporateActions`.
+final class MLXFallbackCorporateActionTests: XCTestCase {
+
+    private let sym = Symbol("T")
+
+    private func runBoth() async throws -> (mlx: BacktestResult, ed: BacktestResult) {
+        let bars = makeLinearBars(120, symbol: sym)
+        let config = makeCorporateActionConfig(bars: bars, symbol: sym)
+        let mlx = try await MLXBacktestRunner().run(
+            strategy: VectorizableBuyFirstBarStrategy(symbol: sym, qty: 10),
+            bars: bars, config: config
+        )
+        let ed = try await EventDrivenRunner().run(
+            strategy: VectorizableBuyFirstBarStrategy(symbol: sym, qty: 10),
+            bars: bars, config: config
+        )
+        return (mlx, ed)
+    }
+
+    func test_corporateActionSource_totalReturnMatchesEventDrivenRunner() async throws {
+        let (mlx, ed) = try await runBoth()
+        XCTAssertEqual(
+            mlx.totalReturn, ed.totalReturn,
+            "totalReturn must be identical: a CorporateActionSource forces fallback to EventDrivenRunner"
+        )
+    }
+
+    func test_corporateActionSource_finalEquityMatchesEventDrivenRunner() async throws {
+        let (mlx, ed) = try await runBoth()
+        XCTAssertEqual(
+            mlx.finalEquity, ed.finalEquity,
+            "finalEquity must be identical: a CorporateActionSource forces fallback to EventDrivenRunner"
+        )
+    }
+
+    func test_corporateActionSource_fillCountMatchesEventDrivenRunner() async throws {
+        let (mlx, ed) = try await runBoth()
+        XCTAssertEqual(
+            mlx.fills.count, ed.fills.count,
+            "fill count must be identical: a CorporateActionSource forces fallback to EventDrivenRunner"
+        )
+        // Same count alone is not enough to prove the fallback: the vectorized
+        // path also fills once here, but sizes the position from all cash.
+        XCTAssertEqual(
+            mlx.fills.map(\.quantity), ed.fills.map(\.quantity),
+            "fill quantities must be identical: a CorporateActionSource forces fallback to EventDrivenRunner"
+        )
+        XCTAssertGreaterThan(
+            mlx.fills.count, 0,
+            "Fixture must produce at least one fill so the count comparison is non-trivial"
+        )
+    }
+
+    func test_corporateActionSource_sharpeMatchesEventDrivenRunner() async throws {
+        let (mlx, ed) = try await runBoth()
+        assertSharpeEqual(
+            mlx.sharpe, ed.sharpe,
+            accuracy: kSharpeMatchTolerance,
+            "Sharpe must match: a CorporateActionSource forces fallback to EventDrivenRunner"
+        )
+    }
+
+    /// A corporate-action sweep must return results in parameter-grid order.
+    func test_corporateActionSweep_preservesParameterOrder() async {
+        let bars = makeLinearBars(120, symbol: sym)
+        let config = makeCorporateActionConfig(bars: bars, symbol: sym)
+        let expectedQtys = [1, 5, 10]
+        let space = ParameterSpace.grid([.ints("qty", expectedQtys)])
+        let sym2 = sym
+        let factory = ClosureStrategyFactory { params -> any Strategy in
+            VectorizableBuyFirstBarStrategy(symbol: sym2, qty: Decimal(params.int("qty") ?? 1))
+        }
+
+        let results = await Sweep(
+            factory: factory,
+            runner: MLXBacktestRunner(),
+            bars: bars, config: config, space: space
+        ).run()
+
+        XCTAssertEqual(results.count, expectedQtys.count, "One result per parameter set")
+        for (result, qty) in zip(results, expectedQtys) {
+            XCTAssertEqual(
+                result.params.int("qty"), qty,
+                "Corporate-action fallback sweep must preserve parameter grid order"
+            )
+            // Each cell must match a direct EventDrivenRunner run (proves fallback).
+            let ed = try? await EventDrivenRunner().run(
+                strategy: VectorizableBuyFirstBarStrategy(symbol: sym2, qty: Decimal(qty)),
+                bars: bars, config: config
+            )
+            guard case .success(let cell) = result.outcome else {
+                XCTFail("Cell qty=\(qty) must succeed"); continue
+            }
+            XCTAssertEqual(cell.finalEquity, ed?.finalEquity,
+                           "Cell qty=\(qty) must match EventDrivenRunner")
+        }
+    }
+
+    /// A failing cell in a corporate-action fallback sweep must not poison
+    /// adjacent cells.
+    func test_corporateActionSweep_isolatesPerCellFailures() async {
+        let bars = makeLinearBars(120, symbol: sym)
+        let config = makeCorporateActionConfig(bars: bars, symbol: sym)
+        let space = ParameterSpace.grid([.ints("x", [1, -1, 2])])
+        let sym2 = sym
+        let factory = ClosureStrategyFactory { params -> any Strategy in
+            let x = params.int("x") ?? 0
+            guard x > 0 else {
+                throw NSError(domain: "TestFallbackError", code: x,
+                              userInfo: [NSLocalizedDescriptionKey: "invalid parameter x=\(x)"])
+            }
+            return VectorizableBuyFirstBarStrategy(symbol: sym2, qty: Decimal(x))
+        }
+
+        let results = await Sweep(
+            factory: factory,
+            runner: MLXBacktestRunner(),
+            bars: bars, config: config, space: space
+        ).run()
+
+        XCTAssertEqual(results.count, 3, "All three cells must be reported even when one fails")
+        if case .success = results[0].outcome { /* expected */ }
+        else { XCTFail("Cell 0 (x=1) must succeed in corporate-action fallback") }
+        if case .failure = results[1].outcome { /* expected */ }
+        else { XCTFail("Cell 1 (x=-1) must fail with an isolated error") }
+        if case .success = results[2].outcome { /* expected */ }
+        else { XCTFail("Cell 2 (x=2) must succeed in corporate-action fallback") }
+
+        // Successful cells must match a direct EventDrivenRunner run (proves fallback).
+        for (index, qty) in [(0, 1), (2, 2)] {
+            guard case .success(let cell) = results[index].outcome else { continue }
+            let ed = try? await EventDrivenRunner().run(
+                strategy: VectorizableBuyFirstBarStrategy(symbol: sym2, qty: Decimal(qty)),
+                bars: bars, config: config
+            )
+            XCTAssertEqual(cell.finalEquity, ed?.finalEquity,
+                           "Cell \(index) must match EventDrivenRunner")
+        }
+    }
+}
+
+// MARK: - Adjusted bars + NoCorporateActions fast path
+
+/// The documented fast total-return route: `.adjusted` bars with
+/// `NoCorporateActions` must run on the vectorized fast path.
+final class MLXAdjustedBarsFastPathTests: XCTestCase {
+
+    /// Vectorizable via `signals(for:)` only; `onBar` never trades. A
+    /// fallback to `EventDrivenRunner` would therefore produce zero fills,
+    /// while the vectorized path produces fills from the signal array.
+    private struct SignalOnlyLong: Strategy, VectorizableStrategy {
+        func onBar(_ bar: Bar, context: StrategyContext) async throws {}
+        func signals(for bars: [Bar]) -> [Bool] { bars.enumerated().map { i, _ in i > 0 } }
+    }
+
+    func test_adjustedBars_noCorporateActions_takesFastPath() async throws {
+        let sym = Symbol("T")
+        let bars = makeLinearBars(60, symbol: sym).map {
+            Bar(symbol: $0.symbol, timestamp: $0.timestamp, open: $0.open, high: $0.high,
+                low: $0.low, close: $0.close, volume: $0.volume, priceBasis: .adjusted)
+        }
+        let config = BacktestConfig(
+            startDate: bars.first!.timestamp,
+            endDate: bars.last!.timestamp,
+            initialCash: .usd(50_000),
+            corporateActions: NoCorporateActions()
+        )
+        let strategy = SignalOnlyLong()
+
+        let mlx = try await MLXBacktestRunner().run(strategy: strategy, bars: bars, config: config)
+        let direct = VectorizedFillSimulator().simulate(
+            symbol: sym,
+            signals: strategy.signals(for: bars),
+            bars: bars,
+            initialCash: config.initialCash,
+            commission: config.commission,
+            slippage: config.slippage
+        )
+        let ed = try await EventDrivenRunner().run(strategy: strategy, bars: bars, config: config)
+
+        XCTAssertEqual(mlx.finalEquity, direct.finalEquity,
+                       "Adjusted + NoCorporateActions must match the vectorized simulator")
+        XCTAssertEqual(mlx.fills.count, direct.fills.count)
+        XCTAssertEqual(mlx.snapshots.count, direct.snapshots.count)
+        XCTAssertGreaterThan(mlx.fills.count, 0, "Vectorized path must trade from signals")
+        XCTAssertEqual(ed.fills.count, 0,
+                       "Sanity: the event-driven path would not trade, so the paths are distinguishable")
+    }
+}
