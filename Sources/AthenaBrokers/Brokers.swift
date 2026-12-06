@@ -3,10 +3,19 @@ import AthenaCore
 
 // MARK: - Commission
 
+/// Computes the commission charged on a fill.
+///
+/// Currency rule: the commission's currency must equal the portfolio's base
+/// currency unless the amount is 0. A non-zero commission in another
+/// currency fails the run with
+/// ``BrokerError/commissionCurrencyMismatch(commission:base:)``.
+/// There is no FX conversion in v0.x.
 public protocol CommissionModel: Sendable {
     func commission(for order: Order, fillPrice: Decimal) -> Money
 }
 
+/// Zero commission. A zero amount is allowed in any currency, so
+/// `FreeCommission()` (CAD) also works on a USD portfolio.
 public struct FreeCommission: CommissionModel {
     public let currency: Currency
     public init(currency: Currency = .cad) { self.currency = currency }
@@ -15,6 +24,13 @@ public struct FreeCommission: CommissionModel {
     }
 }
 
+/// A flat `amount` per fill.
+///
+/// Currency rule: the commission's currency must equal the portfolio's base
+/// currency unless the amount is 0. A non-zero commission in another
+/// currency fails the run with
+/// ``BrokerError/commissionCurrencyMismatch(commission:base:)``.
+/// `currency` defaults to CAD, so pass `currency: .usd` for a USD portfolio.
 public struct FixedCommission: CommissionModel {
     public let amount: Decimal
     public let currency: Currency
@@ -28,6 +44,12 @@ public struct FixedCommission: CommissionModel {
 }
 
 /// Per-share commission with floor and percent cap — models IBKR Pro "tiered" pricing.
+///
+/// Currency rule: the commission's currency must equal the portfolio's base
+/// currency unless the amount is 0. A non-zero commission in another
+/// currency fails the run with
+/// ``BrokerError/commissionCurrencyMismatch(commission:base:)``.
+/// `currency` defaults to USD, so pass `currency: .cad` for a CAD portfolio.
 public struct PerShareCommission: CommissionModel {
     public let perShare: Decimal
     public let minimum: Decimal
@@ -54,6 +76,12 @@ public struct PerShareCommission: CommissionModel {
 }
 
 /// Questrade-style stocks: $0.01/share, min $4.95, max $9.95. ETF buys are free.
+///
+/// Always charged in CAD, so it can only be used on a CAD portfolio.
+/// Currency rule: the commission's currency must equal the portfolio's base
+/// currency unless the amount is 0. A non-zero commission in another
+/// currency fails the run with
+/// ``BrokerError/commissionCurrencyMismatch(commission:base:)``.
 public struct QuestradeStockCommission: CommissionModel {
     public init() {}
     public func commission(for order: Order, fillPrice: Decimal) -> Money {
@@ -146,14 +174,18 @@ public actor SimulatedBroker: Broker {
     private var pendingOrders: [Order] = []
     private var dispositions: [Disposition] = []
 
+    /// - Parameter commissionModel: defaults to `nil`, which means
+    ///   `FreeCommission(currency: portfolio.baseCurrency)`. A non-zero
+    ///   commission must be in the portfolio's base currency (see
+    ///   ``CommissionModel``).
     public init(
         portfolio: Portfolio,
-        commissionModel: CommissionModel = FreeCommission(),
+        commissionModel: (any CommissionModel)? = nil,
         slippageModel: SlippageModel = FixedBpsSlippage(bps: 2),
         taxRegime: any TaxRegime = NoTaxes()
     ) {
         self.portfolio = portfolio
-        self.commissionModel = commissionModel
+        self.commissionModel = commissionModel ?? FreeCommission(currency: portfolio.baseCurrency)
         self.slippageModel = slippageModel
         self.taxRegime = taxRegime
     }
@@ -174,13 +206,17 @@ public actor SimulatedBroker: Broker {
 
     /// Called by the engine at the start of each bar — BEFORE the strategy runs.
     /// This is where pending orders fill.
+    ///
+    /// - Throws: ``BrokerError/commissionCurrencyMismatch(commission:base:)``
+    ///   when a fill's commission is non-zero and not in the portfolio's base
+    ///   currency. That fill is not booked.
     @discardableResult
-    public func processBarOpen(_ bar: Bar) async -> [Fill] {
+    public func processBarOpen(_ bar: Bar) async throws -> [Fill] {
         var fills: [Fill] = []
         var keep: [Order] = []
 
         for order in pendingOrders where order.symbol == bar.symbol {
-            if let fill = await tryFill(order: order, bar: bar) {
+            if let fill = try await tryFill(order: order, bar: bar) {
                 fills.append(fill)
             } else if order.tif == .gtc {
                 keep.append(order)
@@ -193,13 +229,13 @@ public actor SimulatedBroker: Broker {
         return fills
     }
 
-    private func tryFill(order: Order, bar: Bar) async -> Fill? {
+    private func tryFill(order: Order, bar: Bar) async throws -> Fill? {
         switch order.type {
         case .market:
             let fillPrice = slippageModel.fillPrice(
                 referencePrice: bar.open, order: order, bar: bar
             )
-            return await makeFill(order: order, fillPrice: fillPrice, bar: bar,
+            return try await makeFill(order: order, fillPrice: fillPrice, bar: bar,
                                   referenceForSlippage: bar.open)
 
         case .limit(let limitPrice):
@@ -208,7 +244,7 @@ public actor SimulatedBroker: Broker {
                 : bar.high >= limitPrice
             guard eligible else { return nil }
             // Pessimistic assumption: we get exactly the limit price, not better.
-            return await makeFill(order: order, fillPrice: limitPrice, bar: bar,
+            return try await makeFill(order: order, fillPrice: limitPrice, bar: bar,
                                   referenceForSlippage: limitPrice)
 
         case .stop(let stopPrice):
@@ -218,14 +254,14 @@ public actor SimulatedBroker: Broker {
             let fillPrice = slippageModel.fillPrice(
                 referencePrice: triggerRef, order: order, bar: bar
             )
-            return await makeFill(order: order, fillPrice: fillPrice, bar: bar,
+            return try await makeFill(order: order, fillPrice: fillPrice, bar: bar,
                                   referenceForSlippage: triggerRef)
 
         case .stopLimit(let stopPrice, let limitPrice):
             guard let fillPrice = Self.stopLimitFillPrice(
                 side: order.side, stop: stopPrice, limit: limitPrice, bar: bar
             ) else { return nil }
-            return await makeFill(order: order, fillPrice: fillPrice, bar: bar,
+            return try await makeFill(order: order, fillPrice: fillPrice, bar: bar,
                                   referenceForSlippage: fillPrice)
         }
     }
@@ -266,8 +302,9 @@ public actor SimulatedBroker: Broker {
 
     private func makeFill(
         order: Order, fillPrice: Decimal, bar: Bar, referenceForSlippage: Decimal
-    ) async -> Fill {
+    ) async throws -> Fill {
         let commission = commissionModel.commission(for: order, fillPrice: fillPrice)
+        try BrokerError.validate(commission: commission, base: portfolio.baseCurrency)
         let slippageBps = referenceForSlippage > 0
             ? ((fillPrice - referenceForSlippage) / referenceForSlippage) * 10_000
             : 0

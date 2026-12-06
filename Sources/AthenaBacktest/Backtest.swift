@@ -5,6 +5,12 @@ import AthenaBrokers
 
 // MARK: - Config
 
+/// Configuration for one backtest.
+///
+/// `commission` defaults to free in `initialCash.currency`. A non-zero
+/// commission must be in `initialCash.currency`, which is the portfolio's
+/// base currency. Otherwise every runner throws
+/// ``BrokerError/commissionCurrencyMismatch(commission:base:)``.
 public struct BacktestConfig: Sendable {
     public let startDate: Date
     public let endDate: Date
@@ -18,7 +24,7 @@ public struct BacktestConfig: Sendable {
         startDate: Date,
         endDate: Date,
         initialCash: Money,
-        commission: any CommissionModel = FreeCommission(),
+        commission: (any CommissionModel)? = nil,
         slippage: any SlippageModel = FixedBpsSlippage(bps: 2),
         corporateActions: any CorporateActionSource = NoCorporateActions(),
         taxRegime: any TaxRegime = NoTaxes()
@@ -26,7 +32,7 @@ public struct BacktestConfig: Sendable {
         self.startDate = startDate
         self.endDate = endDate
         self.initialCash = initialCash
-        self.commission = commission
+        self.commission = commission ?? FreeCommission(currency: initialCash.currency)
         self.slippage = slippage
         self.corporateActions = corporateActions
         self.taxRegime = taxRegime
@@ -333,7 +339,7 @@ public actor BacktestEngine {
             }
 
             // Fills (orders from previous bar)
-            _ = await broker.processBarOpen(bar)
+            _ = try await broker.processBarOpen(bar)
 
             // Update indicators with this bar's close
             await indicators.update(with: bar)

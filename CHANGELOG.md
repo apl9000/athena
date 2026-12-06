@@ -24,6 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   paid (AAPL 2020-08-07: 0.82, not 0.205). A weekly or monthly `.raw` bar
   that contains a split throws `DataSourceError.unsupportedFormat`.
   `.adjusted` output is unchanged (apl9000/hq#932).
+- **AthenaBrokers / AthenaBacktest / AthenaMLX**: a non-zero commission in a
+  currency other than the portfolio's base currency no longer vanishes from
+  equity (event-driven) or gets subtracted regardless of currency
+  (vectorized). `BacktestEngine`, `EventDrivenRunner`, `MLXBacktestRunner`
+  and `SimulatedBroker` now all throw
+  `BrokerError.commissionCurrencyMismatch(commission:base:)`, and the fill is
+  not booked. Zero commissions in any currency are still allowed, so
+  `FreeCommission()` keeps working everywhere. In a `Sweep`, a mismatch fails
+  only that cell. The default commission of `BacktestConfig` and
+  `SimulatedBroker` is now free in the portfolio's base currency instead of
+  CAD (apl9000/hq#935).
 
 ### Breaking changes
 
@@ -38,6 +49,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `Bar(..., priceBasis: .adjusted)`.
   - Previously encoded `Bar` JSON still decodes. A missing `priceBasis`
     becomes `.raw`, and a legacy `adjustmentFactor` key is ignored.
+- **AthenaBrokers**: `SimulatedBroker.processBarOpen(_:)` is now
+  `async throws`. `BacktestConfig(commission:)` and
+  `SimulatedBroker(commissionModel:)` now take `(any CommissionModel)?`,
+  defaulting to `nil` (free in the base currency). `BrokerError` is now
+  `Equatable` and has a new case, `commissionCurrencyMismatch(commission:base:)`.
+  `Portfolio.baseCurrency` is now `nonisolated` (apl9000/hq#935).
+
+  Migration:
+  - `await broker.processBarOpen(bar)` → `try await broker.processBarOpen(bar)`.
+  - Exhaustive `switch` over `BrokerError` → add a
+    `.commissionCurrencyMismatch` case.
+  - A run that now throws `commissionCurrencyMismatch` was silently dropping
+    (event-driven) or mixing currencies (vectorized) before. Give the
+    commission model the portfolio's currency, for example
+    `FixedCommission(amount: 5, currency: .usd)` on a USD backtest or
+    `PerShareCommission(currency: .cad)` on a CAD one.
+    `QuestradeStockCommission` is CAD-only.
+  - Passing a commission model explicitly is source-compatible.
 - **AthenaBacktest**: `BacktestEngine.run()` (and therefore
   `EventDrivenRunner` and `MLXBacktestRunner`) now throws
   `BacktestError.adjustedBarsWithCorporateActions(symbols:)` before any

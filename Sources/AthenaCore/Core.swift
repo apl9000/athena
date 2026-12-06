@@ -259,7 +259,7 @@ public struct PortfolioSnapshot: Sendable, Codable {
 /// Portfolio is an actor — all mutation goes through it, making it safe to share
 /// across the broker, strategy, and engine running on different tasks.
 public actor Portfolio {
-    public let baseCurrency: Currency
+    public nonisolated let baseCurrency: Currency
     public private(set) var cash: [Currency: Decimal]
     public private(set) var positions: [Symbol: Position]
     public private(set) var fills: [Fill]

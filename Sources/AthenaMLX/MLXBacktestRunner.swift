@@ -118,7 +118,7 @@ public struct MLXBacktestRunner: BacktestRunner {
         }
 
         let sim = VectorizedFillSimulator()
-        let result = sim.simulate(
+        let result = try sim.simulate(
             symbol: symbol,
             signals: signals,
             bars: filteredBars,
