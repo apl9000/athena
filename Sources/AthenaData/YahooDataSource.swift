@@ -95,7 +95,7 @@ public struct YahooDataSource: DataSource {
 
         let calendar = tradingCalendar
         // Only `.raw` bars are un-adjusted; `.adjusted` never reads splits.
-        let splits = prices == .raw ? try splitEvents(in: result, calendar) : []
+        let splits = prices == .raw ? try splitEvents(in: result, calendar, to: to) : []
         var bars: [Bar] = []
         bars.reserveCapacity(n)
         for i in 0..<n {
@@ -141,7 +141,7 @@ public struct YahooDataSource: DataSource {
     ) async throws -> [CorporateActionEvent] {
         let result = try await fetch(symbol, from: from, to: to)
         let calendar = tradingCalendar
-        let splits = try splitEvents(in: result, calendar)
+        let splits = try splitEvents(in: result, calendar, to: to)
         var events: [CorporateActionEvent] = []
 
         let dividends = (result.events?.dividends ?? [:]).values.sorted { $0.date < $1.date }
@@ -232,11 +232,13 @@ public struct YahooDataSource: DataSource {
 
     /// Every split in the response, sorted by ex-date.
     private func splitEvents(
-        in result: Payload.Result, _ calendar: Calendar
+        in result: Payload.Result, _ calendar: Calendar, to: Date
     ) throws -> [SplitEvent] {
-        let cutoff = now()
+        // Compare trading days: Yahoo stamps splits at the open, so a split
+        // dated today or `to` has an ex-date at or before the cutoff.
+        let cutoff = max(to, now())
         return try (result.events?.splits ?? [:]).values
-            .filter { Date(timeIntervalSince1970: TimeInterval($0.date)) <= cutoff }
+            .filter { tradingDay($0.date, calendar) <= cutoff }
             .sorted { $0.date < $1.date }.map { split in
             guard split.numerator > 0, split.denominator > 0 else {
                 throw DataSourceError.unexpectedPayload(
