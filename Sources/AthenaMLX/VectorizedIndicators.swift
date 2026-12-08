@@ -31,7 +31,7 @@ struct VectorizedSMA {
     let period: Int
 
     init(period: Int) {
-        precondition(period > 0, "VectorizedSMA period must be positive")
+        athenaPrecondition(period > 0, "VectorizedSMA period must be positive")
         self.period = period
     }
 
@@ -72,7 +72,7 @@ struct VectorizedEMA {
     let period: Int
 
     init(period: Int) {
-        precondition(period > 0, "VectorizedEMA period must be positive")
+        athenaPrecondition(period > 0, "VectorizedEMA period must be positive")
         self.period = period
     }
 
@@ -97,8 +97,8 @@ struct VectorizedEMA {
                     result[i] = current
                 }
             } else {
-                guard let prev = current else { continue }
-                current = (closes[i] * alpha) + (prev * (1 - alpha))
+                // i >= period, so the seed at i == period - 1 set `current`.
+                current = (closes[i] * alpha) + (current! * (1 - alpha))
                 result[i] = current
             }
         }
@@ -123,7 +123,7 @@ struct VectorizedRSI {
     let period: Int
 
     init(period: Int = 14) {
-        precondition(period > 0, "VectorizedRSI period must be positive")
+        athenaPrecondition(period > 0, "VectorizedRSI period must be positive")
         self.period = period
     }
 
@@ -184,8 +184,8 @@ struct VectorizedBollingerBands {
     let stddev: Decimal
 
     init(period: Int = 20, stddev: Decimal = 2) {
-        precondition(period > 1, "VectorizedBollingerBands period must be > 1")
-        precondition(stddev >= 0, "VectorizedBollingerBands stddev multiplier must be non-negative")
+        athenaPrecondition(period > 1, "VectorizedBollingerBands period must be > 1")
+        athenaPrecondition(stddev >= 0, "VectorizedBollingerBands stddev multiplier must be non-negative")
         self.period = period
         self.stddev = stddev
     }

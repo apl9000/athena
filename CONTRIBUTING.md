@@ -54,13 +54,31 @@ swift run MACrossoverExample
 5. CI builds and tests on macOS and Linux and enforces the coverage gate. All
    checks must pass before the pull request can be merged.
 
+### Coverage gate
+
+`./scripts/coverage.sh` requires 100% region, function and line coverage on
+every file in `Sources/`. Swift's llvm-cov reports no branch data, so region
+coverage is the branch metric: an untaken `guard`/`else`, early return or `??`
+fallback is a missed region. On failure the script lists every file below 100%
+and the metrics it missed.
+
+- Cover a gap with a test that asserts a result or error. A test that only
+  runs a line to raise the number is not accepted.
+- If a branch can't be reached, remove it rather than testing it.
+- Use `athenaPrecondition` (in `AthenaCore`) for argument checks, not
+  `precondition`: its message closure can't be covered in-process.
+- A file goes on `EXCLUDED_FILES` only with a comment giving the reason, and
+  review must approve it.
+- `COVERAGE_STRICT=0 ./scripts/coverage.sh` reports failures without failing,
+  for local use only. CI never sets it.
+
 ## Pull request checklist
 
 Before opening a PR:
 
 - [ ] `swift build` is clean (no warnings introduced).
 - [ ] `swift test` passes.
-- [ ] `./scripts/coverage.sh` reports ≥ 90% line coverage on `Sources/`.
+- [ ] `./scripts/coverage.sh` passes: every file in `Sources/` (except `EXCLUDED_FILES`) is at 100% region, function and line coverage, with tests that assert behaviour.
 - [ ] New public types and functions have doc comments.
 - [ ] `CHANGELOG.md` has an entry under `## [Unreleased]`.
 - [ ] Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).

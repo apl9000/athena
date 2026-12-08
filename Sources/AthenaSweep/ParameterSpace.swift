@@ -182,8 +182,8 @@ public struct ParameterSpace: Sendable {
         guard count > 0, !axes.isEmpty, axes.allSatisfy({ !$0.values.isEmpty }) else {
             return ParameterSpace([])
         }
-        let (scaled, overflow) = count.multipliedReportingOverflow(by: 100)
-        let maxAttempts = max(overflow ? Int.max : scaled, 10_000)
+        // count * 100, saturating instead of overflowing.
+        let maxAttempts = max(min(count, Int.max / 100) * 100, 10_000)
         var rng = Xoshiro256StarStar(seed: seed)
         var sets: [ParameterSet] = []
         var seen: Set<ParameterSet> = []

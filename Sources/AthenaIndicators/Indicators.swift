@@ -126,7 +126,7 @@ public struct SMA: Indicator {
     public private(set) var current: Decimal?
 
     public init(period: Int) {
-        precondition(period > 0, "SMA period must be positive")
+        athenaPrecondition(period > 0, "SMA period must be positive")
         self.period = period
     }
 
@@ -150,7 +150,7 @@ public struct EMA: Indicator {
     public private(set) var current: Decimal?
 
     public init(period: Int) {
-        precondition(period > 0, "EMA period must be positive")
+        athenaPrecondition(period > 0, "EMA period must be positive")
         self.period = period
         self.alpha = 2 / Decimal(period + 1)
     }
@@ -164,8 +164,8 @@ public struct EMA: Indicator {
             }
             return current
         }
-        guard let prev = current else { return nil }
-        current = (bar.close * alpha) + (prev * (1 - alpha))
+        // Seeded, so `current` holds the seed average.
+        current = (bar.close * alpha) + (current! * (1 - alpha))
         return current
     }
 }
@@ -181,7 +181,7 @@ public struct RSI: Indicator {
     public private(set) var current: Decimal?
 
     public init(period: Int = 14) {
-        precondition(period > 0, "RSI period must be positive")
+        athenaPrecondition(period > 0, "RSI period must be positive")
         self.period = period
     }
 
@@ -233,8 +233,8 @@ public struct MACD: Indicator {
     public private(set) var current: (macd: Decimal, signal: Decimal, histogram: Decimal)?
 
     public init(fast: Int = 12, slow: Int = 26, signal: Int = 9) {
-        precondition(fast > 0 && slow > 0 && signal > 0, "MACD periods must be positive")
-        precondition(fast < slow, "MACD fast period must be less than slow period")
+        athenaPrecondition(fast > 0 && slow > 0 && signal > 0, "MACD periods must be positive")
+        athenaPrecondition(fast < slow, "MACD fast period must be less than slow period")
         self.fast = fast
         self.slow = slow
         self.signal = signal
@@ -279,8 +279,8 @@ public struct BollingerBands: Indicator {
     public private(set) var current: (upper: Decimal, middle: Decimal, lower: Decimal)?
 
     public init(period: Int = 20, stddev: Decimal = 2) {
-        precondition(period > 1, "Bollinger period must be > 1")
-        precondition(stddev >= 0, "Bollinger stddev multiplier must be non-negative")
+        athenaPrecondition(period > 1, "Bollinger period must be > 1")
+        athenaPrecondition(stddev >= 0, "Bollinger stddev multiplier must be non-negative")
         self.period = period
         self.stddev = stddev
     }
@@ -326,7 +326,7 @@ public struct ATR: Indicator {
     public private(set) var current: Decimal?
 
     public init(period: Int = 14) {
-        precondition(period > 0, "ATR period must be positive")
+        athenaPrecondition(period > 0, "ATR period must be positive")
         self.period = period
     }
 

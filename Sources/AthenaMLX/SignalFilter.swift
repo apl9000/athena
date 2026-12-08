@@ -1,3 +1,5 @@
+import AthenaCore
+
 // MARK: - SignalFilter
 
 /// A post-processor applied to a `VectorizableStrategy`'s boolean signal array
@@ -33,7 +35,7 @@ public struct DebounceFilter: SignalFilter {
     public let minBars: Int
 
     public init(minBars: Int) {
-        precondition(minBars >= 0, "minBars must be non-negative")
+        athenaPrecondition(minBars >= 0, "minBars must be non-negative")
         self.minBars = minBars
     }
 

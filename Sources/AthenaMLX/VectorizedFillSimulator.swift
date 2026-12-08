@@ -70,7 +70,7 @@ struct VectorizedFillSimulator {
         commission: any CommissionModel,
         slippage: any SlippageModel
     ) throws -> SimulationResult {
-        precondition(
+        athenaPrecondition(
             signals.count == bars.count,
             "VectorizedFillSimulator: signals.count (\(signals.count)) != bars.count (\(bars.count))"
         )
@@ -111,16 +111,15 @@ struct VectorizedFillSimulator {
                             executedSignal = pendingSignal
                         }
                     } else {
-                        // true → false: exit to flat
-                        if let fill = try executeSell(
+                        // true → false: exit to flat. executedSignal is
+                        // only true after a buy filled, so a position is open.
+                        fills.append(try executeSell(
                             symbol: symbol, bar: bar,
                             cash: &cash, positionQty: &positionQty,
                             commission: commission, slippage: slippage,
                             currency: currency
-                        ) {
-                            fills.append(fill)
-                            executedSignal = pendingSignal
-                        }
+                        ))
+                        executedSignal = pendingSignal
                     }
                 }
             }
@@ -218,8 +217,8 @@ struct VectorizedFillSimulator {
         )
     }
 
-    /// Execute a flat-exit fill at `bar.open`. Sells the entire position.
-    /// Returns `nil` when there is nothing to sell.
+    /// Execute a flat-exit fill at `bar.open`. Sells the entire position,
+    /// which the caller guarantees is open (`positionQty > 0`).
     private func executeSell(
         symbol: Symbol,
         bar: Bar,
@@ -228,9 +227,7 @@ struct VectorizedFillSimulator {
         commission: any CommissionModel,
         slippage: any SlippageModel,
         currency: Currency
-    ) throws -> Fill? {
-        guard positionQty > 0 else { return nil }
-
+    ) throws -> Fill {
         let qty = positionQty
         let sellOrder = syntheticOrder(symbol: symbol, side: .sell, qty: qty, at: bar.timestamp)
         let fillPrice = slippage.fillPrice(referencePrice: bar.open, order: sellOrder, bar: bar)

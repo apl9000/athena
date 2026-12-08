@@ -40,12 +40,12 @@ public struct Money: Sendable, Codable, Hashable {
     public static func usd(_ amount: Decimal) -> Money { Money(amount, .usd) }
 
     public static func + (lhs: Money, rhs: Money) -> Money {
-        precondition(lhs.currency == rhs.currency, "Cross-currency math must go through FX")
+        athenaPrecondition(lhs.currency == rhs.currency, "Cross-currency math must go through FX")
         return Money(lhs.amount + rhs.amount, lhs.currency)
     }
 
     public static func - (lhs: Money, rhs: Money) -> Money {
-        precondition(lhs.currency == rhs.currency, "Cross-currency math must go through FX")
+        athenaPrecondition(lhs.currency == rhs.currency, "Cross-currency math must go through FX")
         return Money(lhs.amount - rhs.amount, lhs.currency)
     }
 
@@ -270,7 +270,7 @@ public actor Portfolio {
     public private(set) var lotHistory: [TaxLot]
 
     public init(baseCurrency: Currency = .cad, initialCash: Money) {
-        precondition(
+        athenaPrecondition(
             initialCash.currency == baseCurrency,
             "Initial cash must match base currency. Multi-currency funding is a Phase 2 feature."
         )
@@ -288,7 +288,7 @@ public actor Portfolio {
     }
 
     public func cashBalance(in currency: Currency) -> Money {
-        Money(cash[currency] ?? 0, currency)
+        Money(cash[currency, default: 0], currency)
     }
 
     /// Apply a fill: update cash, position quantity, and cost basis (ACB).
@@ -306,7 +306,8 @@ public actor Portfolio {
 
         // Cash leg
         let cashDelta = fill.side == .buy ? -notional : notional
-        cash[positionCurrency, default: 0] += cashDelta
+        // Positions open in the base currency, whose cash entry init creates.
+        cash[positionCurrency]! += cashDelta
         cash[fill.commission.currency, default: 0] -= fill.commission.amount
 
         // Position leg — ACB weighted average on buys, no cost change on sells
@@ -352,7 +353,7 @@ public actor Portfolio {
     /// Tax lots are adjusted in parallel so wash-sale comparisons remain
     /// in consistent post-split units.
     public func applySplit(symbol: Symbol, ratio: Decimal) {
-        precondition(ratio > 0, "Split ratio must be positive")
+        athenaPrecondition(ratio > 0, "Split ratio must be positive")
         guard var pos = positions[symbol], pos.quantity != 0 else { return }
         pos.quantity = pos.quantity * ratio
         pos.avgCost = pos.avgCost / ratio
@@ -384,11 +385,10 @@ public actor Portfolio {
     /// Snapshot equity at a timestamp given the current marks.
     @discardableResult
     public func snapshot(at timestamp: Date, marks: [Symbol: Decimal]) -> PortfolioSnapshot {
-        var total = cash[baseCurrency] ?? 0
+        var total = cash[baseCurrency]!  // set in init, never removed
         for (symbol, pos) in positions {
-            guard let mark = marks[symbol] else { continue }
             // v0.1 is single-currency. Multi-currency equity goes through an FX provider later.
-            guard pos.currency == baseCurrency else { continue }
+            guard let mark = marks[symbol], pos.currency == baseCurrency else { continue }
             total += pos.quantity * mark
         }
         let snap = PortfolioSnapshot(
@@ -402,7 +402,7 @@ public actor Portfolio {
     }
 
     public func equity(marks: [Symbol: Decimal]) -> Money {
-        var total = cash[baseCurrency] ?? 0
+        var total = cash[baseCurrency]!  // set in init, never removed
         for (symbol, pos) in positions {
             guard let mark = marks[symbol], pos.currency == baseCurrency else { continue }
             total += pos.quantity * mark
@@ -428,7 +428,7 @@ public actor BacktestClock: Clock {
     public var now: Date { current }
 
     public func advance(to date: Date) {
-        precondition(date >= current, "Backtest clock cannot move backwards")
+        athenaPrecondition(date >= current, "Backtest clock cannot move backwards")
         self.current = date
     }
 
