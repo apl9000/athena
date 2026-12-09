@@ -9,6 +9,8 @@ Athena is an open-source Swift quant library. It works standalone.
 
 ## Status
 
+**v0.6.0 — coverage gate and Yahoo bars.** `scripts/coverage.sh` requires 100% region, function and line coverage on every file in `Sources/`, except the commented `EXCLUDED_FILES` list. Yahoo `.raw` bars are as-traded. A commission in a non-base currency is rejected in every runner. See [CHANGELOG.md](CHANGELOG.md).
+
 **v0.5 — MLX vectorized engine.** Adds the `AthenaMLX` module with `MLXBacktestRunner` — a `BacktestRunner` that routes eligible cells through a pure-Swift vectorized fill simulator instead of the actor-based event loop, cutting per-cell overhead for large parameter sweeps. Cells where the strategy conforms to `VectorizableStrategy`, the config uses `NoTaxes` and `NoCorporateActions`, and the bar sequence covers a single symbol take the fast path; all others fall back silently to `EventDrivenRunner` per cell — no strategy changes, no platform guards, no API changes. The `VectorizableStrategy` protocol lets strategies express their signal logic as a single `[Bool]` array; vectorized SMA, EMA, RSI, and Bollinger Bands are included in `AthenaMLX`. A `SignalFilter` protocol (`DebounceFilter` built-in) lets you post-process signals before they reach the fill simulator. Switching from `EventDrivenRunner` to `MLXBacktestRunner` is a one-line change to `Sweep.init`. MLX GPU tensor dispatch (Apple Silicon) is planned for a future release; the current fast path runs on all platforms.
 
 Builds on v0.4 (`AthenaSweep` module with `Sweep`, `ParameterSpace`, `ParameterAxis`, `BacktestRunner`), v0.3 (pluggable `TaxRegime`, `CanadianACB`, `USWashSale`), v0.2 (stop / stop-limit fills, splits, cash dividends), and the v0.1 foundation (event-driven engine, six indicators, simulated broker, CSV data source). CI builds and tests on macOS and Linux, and requires 100% region, function and line coverage on every file in `Sources/` (see CONTRIBUTING.md).
@@ -224,7 +226,6 @@ four indicators are fast-path eligible. MACD and ATR fall back automatically.
 ```bash
 make test       # swift test
 make coverage   # runs scripts/coverage.sh — fails if any file in Sources/ is below 100%
-                # or a strict file (YahooDataSource.swift) is below 100%
 make build      # swift build -c release
 ```
 
