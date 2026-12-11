@@ -367,9 +367,15 @@ public actor Portfolio {
             }
             lots[symbol] = symbolLots
         }
-        // Note: lotHistory is intentionally NOT mutated. It is the audit
-        // record of opens — reconciliation reads original opens, not the
-        // currently-held lot state.
+        // Rescale the audit record of opens to post-split units too, so the
+        // reconciler can subtract post-split disposition quantities from it
+        // (hq#712). Open dates and lot IDs are untouched; total basis is
+        // preserved (per-share basis / ratio, quantity * ratio).
+        for i in lotHistory.indices where lotHistory[i].symbol == symbol {
+            lotHistory[i].quantity = lotHistory[i].quantity * ratio
+            lotHistory[i].costBasis = lotHistory[i].costBasis / ratio
+            lotHistory[i].washSaleAdjustment = lotHistory[i].washSaleAdjustment / ratio
+        }
     }
 
     /// Apply an ordinary cash dividend. Credits cash in the dividend's currency
