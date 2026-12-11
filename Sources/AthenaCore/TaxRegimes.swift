@@ -82,6 +82,8 @@ internal func reconcileLossDisallowance(
     var disallowedRemainingPerLot: [UUID: Decimal] = [:]
     for lot in lots { disallowedRemainingPerLot[lot.id] = lot.quantity }
 
+    let allDisposedLotIds = Set(dispositions.flatMap { $0.disposedLotIds })
+
     var adjusted = dispositions
     for (origIdx, d) in sortedDisp {
         guard d.realizedPnL.amount < 0 else { continue }
@@ -94,7 +96,9 @@ internal func reconcileLossDisallowance(
             // A lot can't replace itself — skip the lot(s) being disposed.
             // Match by lot ID so other lots opened on the same date (e.g. two
             // buys on one bar) still count as replacements (hq#712).
-            if isDisposedLot(lot, of: d) { continue }
+            // Lots sold by any other disposition are not replacements either:
+            // no shares remain to carry the adjusted basis.
+            if isDisposedLot(lot, of: d) || allDisposedLotIds.contains(lot.id) { continue }
             // Replacement window: opened within ±30 days of the close date.
             let days = daysBetween(d.closeDate, lot.openDate)
             guard days >= -30 && days <= 30 else { continue }
