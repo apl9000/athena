@@ -541,6 +541,23 @@ final class AthenaCoreTests: XCTestCase {
         XCTAssertEqual(lots[0].quantity * lots[0].costBasis, 4000)  // total cost preserved
     }
 
+    func testPortfolioSplitRescalesBookedDispositions() async {
+        let p = Portfolio(baseCurrency: .usd, initialCash: .usd(10_000))
+        let sym = Symbol("AAPL")
+        await p.apply(Fill(orderId: UUID(), symbol: sym, side: .buy,
+                           quantity: 10, price: 400, commission: .usd(0),
+                           slippageBps: 0, filledAt: Date()),
+                      taxRegime: USWashSale())
+        await p.apply(Fill(orderId: UUID(), symbol: sym, side: .sell,
+                           quantity: 4, price: 380, commission: .usd(0),
+                           slippageBps: 0, filledAt: Date()),
+                      taxRegime: USWashSale())
+        await p.applySplit(symbol: sym, ratio: 4)
+        let d = await p.dispositionHistory
+        XCTAssertEqual(d.count, 1)
+        XCTAssertEqual(d[0].quantity, 16)
+    }
+
     func testPortfolioWithoutRegimeKeepsNoLots() async {
         let p = Portfolio(baseCurrency: .usd, initialCash: .usd(10_000))
         let buy = Fill(orderId: UUID(), symbol: Symbol("AAPL"), side: .buy,
