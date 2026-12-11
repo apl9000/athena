@@ -81,6 +81,13 @@ internal func reconcileLossDisallowance(
 
     var disallowedRemainingPerLot: [UUID: Decimal] = [:]
     for lot in lots { disallowedRemainingPerLot[lot.id] = lot.quantity }
+    // Shares already sold by any disposition can't absorb a disallowance:
+    // the basis bump would never reach that sale's realized P&L (hq#712).
+    for d in dispositions where d.disposedLotIds.count == 1 {
+        if let id = d.disposedLotIds.first, let left = disallowedRemainingPerLot[id] {
+            disallowedRemainingPerLot[id] = max(0, left - d.quantity)
+        }
+    }
 
     var adjusted = dispositions
     for (origIdx, d) in sortedDisp {
