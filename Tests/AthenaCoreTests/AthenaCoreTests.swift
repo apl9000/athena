@@ -772,3 +772,71 @@ final class AthenaCoreTests: XCTestCase {
         XCTAssertEqual(replacement.costBasis, 105)
     }
 }
+// MARK: - Same-bar lots (hq#712)
+
+/// Two buys of the same symbol fill on the same bar, so both lots share an
+/// `openDate`. Selling lot A at a loss 29 days later must still treat lot B
+/// as a replacement: the self-match guard keys on lot ID, not open date.
+final class SameBarReplacementLotTests: XCTestCase {
+    private func assertSameBarLotIsReplacement(
+        _ regime: any TaxRegime,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        let cal = Calendar(identifier: .gregorian)
+        let d1 = cal.date(from: DateComponents(year: 2024, month: 1, day: 1))!
+        let d30 = cal.date(byAdding: .day, value: 29, to: d1)!
+        let x = Symbol("X")
+        let p = Portfolio(baseCurrency: .usd, initialCash: .usd(10_000))
+        for _ in 0..<2 {
+            await p.apply(Fill(orderId: UUID(), symbol: x, side: .buy,
+                               quantity: 10, price: 100, commission: .usd(0),
+                               slippageBps: 0, filledAt: d1), taxRegime: regime)
+        }
+        let history = await p.lotHistory
+        XCTAssertEqual(history.count, 2, file: file, line: line)
+        let (lotA, lotB) = (history[0], history[1])
+        let provisional = await p.apply(
+            Fill(orderId: UUID(), symbol: x, side: .sell,
+                 quantity: 10, price: 80, commission: .usd(0),
+                 slippageBps: 0, filledAt: d30), taxRegime: regime)
+        XCTAssertEqual(provisional.count, 1, file: file, line: line)
+        XCTAssertEqual(provisional.first?.disposedLotIds, [lotA.id], file: file, line: line)
+
+        let (adj, lots) = regime.reconcileDisallowance(
+            dispositions: provisional, lotHistory: history)
+        // Loss of -200 is fully disallowed against lot B (opened 29 days earlier).
+        XCTAssertEqual(adj.first?.washSaleDisallowed?.amount, 200, file: file, line: line)
+        let byId = Dictionary(uniqueKeysWithValues: lots.map { ($0.id, $0) })
+        XCTAssertEqual(byId[lotA.id]?.costBasis, 100, file: file, line: line)
+        XCTAssertEqual(byId[lotB.id]?.costBasis, 120, file: file, line: line)
+        XCTAssertEqual(byId[lotB.id]?.washSaleAdjustment, 20, file: file, line: line)
+    }
+
+    func testUSWashSaleUsesSameBarLotAsReplacement() async {
+        await assertSameBarLotIsReplacement(USWashSale())
+    }
+
+    func testCanadianACBUsesSameBarLotAsReplacement() async {
+        await assertSameBarLotIsReplacement(CanadianACB())
+    }
+}
+
+extension SameBarReplacementLotTests {
+    /// JSON encoded before `disposedLotIds` existed still decodes.
+    func testDispositionDecodesWithoutDisposedLotIds() throws {
+        let original = Disposition(
+            symbol: Symbol("X"), openDate: Date(timeIntervalSince1970: 0),
+            closeDate: Date(timeIntervalSince1970: 86_400), quantity: 10,
+            proceeds: .usd(80), costBasis: .usd(100), realizedPnL: .usd(-20),
+            holdingPeriod: .shortTerm, disposedLotIds: [UUID()])
+        var json = try JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(original)) as! [String: Any]
+        json.removeValue(forKey: "disposedLotIds")
+        let decoded = try JSONDecoder().decode(
+            Disposition.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(decoded.disposedLotIds, [])
+        XCTAssertEqual(decoded.id, original.id)
+        XCTAssertEqual(decoded.realizedPnL, original.realizedPnL)
+    }
+}
