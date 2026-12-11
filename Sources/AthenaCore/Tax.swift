@@ -61,7 +61,7 @@ public struct Disposition: Sendable, Codable, Hashable, Identifiable {
     public let symbol: Symbol
     public let openDate: Date
     public let closeDate: Date
-    public let quantity: Decimal
+    public var quantity: Decimal
     public let proceeds: Money              // gross of commission, in position currency
     public let costBasis: Money             // total basis consumed
     public let realizedPnL: Money           // proceeds - costBasis (pre-disallowance)

@@ -268,6 +268,9 @@ public actor Portfolio {
     /// Chronological log of every lot ever opened (for end-of-run wash-sale reconciliation).
     /// A separate copy is kept because `lots` shrinks as positions close.
     public private(set) var lotHistory: [TaxLot]
+    /// Every disposition booked, kept in the same (post-split) units as
+    /// `lotHistory` so the reconciler never mixes pre- and post-split quantities.
+    public private(set) var dispositionHistory: [Disposition]
 
     public init(baseCurrency: Currency = .cad, initialCash: Money) {
         athenaPrecondition(
@@ -281,6 +284,7 @@ public actor Portfolio {
         self.history = []
         self.lots = [:]
         self.lotHistory = []
+        self.dispositionHistory = []
     }
 
     public func position(for symbol: Symbol) -> Position? {
@@ -342,6 +346,7 @@ public actor Portfolio {
                 var symbolLots = lots[fill.symbol] ?? []
                 dispositions = taxRegime.dispose(fill: fill, lots: &symbolLots)
                 lots[fill.symbol] = symbolLots.filter { $0.quantity > 0 }
+                dispositionHistory.append(contentsOf: dispositions)
             }
         }
         return dispositions
@@ -375,6 +380,11 @@ public actor Portfolio {
             lotHistory[i].quantity = lotHistory[i].quantity * ratio
             lotHistory[i].costBasis = lotHistory[i].costBasis / ratio
             lotHistory[i].washSaleAdjustment = lotHistory[i].washSaleAdjustment / ratio
+        }
+        // Dispositions already booked are in pre-split units; rescale their
+        // share counts to match (proceeds/basis totals are unchanged).
+        for i in dispositionHistory.indices where dispositionHistory[i].symbol == symbol {
+            dispositionHistory[i].quantity = dispositionHistory[i].quantity * ratio
         }
     }
 
