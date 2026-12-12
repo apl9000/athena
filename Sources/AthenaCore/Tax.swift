@@ -61,12 +61,18 @@ public struct Disposition: Sendable, Codable, Hashable, Identifiable {
     public let symbol: Symbol
     public let openDate: Date
     public let closeDate: Date
-    public let quantity: Decimal
+    public var quantity: Decimal
     public let proceeds: Money              // gross of commission, in position currency
     public let costBasis: Money             // total basis consumed
     public let realizedPnL: Money           // proceeds - costBasis (pre-disallowance)
     public let holdingPeriod: HoldingPeriod
     public var washSaleDisallowed: Money?   // None = fully allowed; Some(amount) = loss disallowed
+    /// IDs of the lots this disposition consumed. The disallowance
+    /// reconciler skips these so a lot never replaces itself, while other
+    /// lots opened on the same date still count as replacements (hq#712).
+    /// Empty for hand-built dispositions; the reconciler then falls back to
+    /// matching on `openDate`.
+    public let disposedLotIds: Set<UUID>
 
     public init(
         id: UUID = UUID(),
@@ -78,7 +84,8 @@ public struct Disposition: Sendable, Codable, Hashable, Identifiable {
         costBasis: Money,
         realizedPnL: Money,
         holdingPeriod: HoldingPeriod,
-        washSaleDisallowed: Money? = nil
+        washSaleDisallowed: Money? = nil,
+        disposedLotIds: Set<UUID> = []
     ) {
         self.id = id
         self.symbol = symbol
@@ -90,6 +97,7 @@ public struct Disposition: Sendable, Codable, Hashable, Identifiable {
         self.realizedPnL = realizedPnL
         self.holdingPeriod = holdingPeriod
         self.washSaleDisallowed = washSaleDisallowed
+        self.disposedLotIds = disposedLotIds
     }
 
     /// The taxable amount after disallowance. A disallowed loss has its
@@ -98,6 +106,26 @@ public struct Disposition: Sendable, Codable, Hashable, Identifiable {
     public var taxableRealizedPnL: Money {
         guard let disallowed = washSaleDisallowed else { return realizedPnL }
         return Money(realizedPnL.amount + disallowed.amount, realizedPnL.currency)
+    }
+}
+
+extension Disposition {
+    /// Decodes dispositions encoded before `disposedLotIds` existed.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decode(UUID.self, forKey: .id),
+            symbol: try c.decode(Symbol.self, forKey: .symbol),
+            openDate: try c.decode(Date.self, forKey: .openDate),
+            closeDate: try c.decode(Date.self, forKey: .closeDate),
+            quantity: try c.decode(Decimal.self, forKey: .quantity),
+            proceeds: try c.decode(Money.self, forKey: .proceeds),
+            costBasis: try c.decode(Money.self, forKey: .costBasis),
+            realizedPnL: try c.decode(Money.self, forKey: .realizedPnL),
+            holdingPeriod: try c.decode(HoldingPeriod.self, forKey: .holdingPeriod),
+            washSaleDisallowed: try c.decodeIfPresent(Money.self, forKey: .washSaleDisallowed),
+            disposedLotIds: try c.decodeIfPresent(Set<UUID>.self, forKey: .disposedLotIds) ?? []
+        )
     }
 }
 

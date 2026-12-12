@@ -172,7 +172,6 @@ public actor SimulatedBroker: Broker {
     private let slippageModel: SlippageModel
     private let taxRegime: any TaxRegime
     private var pendingOrders: [Order] = []
-    private var dispositions: [Disposition] = []
 
     /// - Parameter commissionModel: defaults to `nil`, which means
     ///   `FreeCommission(currency: portfolio.baseCurrency)`. A non-zero
@@ -189,9 +188,6 @@ public actor SimulatedBroker: Broker {
         self.slippageModel = slippageModel
         self.taxRegime = taxRegime
     }
-
-    /// Provisional dispositions recorded so far (pre-reconciliation).
-    public func recordedDispositions() -> [Disposition] { dispositions }
 
     public func submit(_ order: Order) async throws -> Order {
         pendingOrders.append(order)
@@ -318,7 +314,7 @@ public actor SimulatedBroker: Broker {
             slippageBps: slippageBps,
             filledAt: bar.timestamp
         )
-        await portfolio.apply(fill, taxRegime: taxRegime).forEach { dispositions.append($0) }
+        _ = await portfolio.apply(fill, taxRegime: taxRegime)
         return fill
     }
 }

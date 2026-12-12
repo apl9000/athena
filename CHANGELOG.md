@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Wash-sale and superficial-loss reconciliation now skips only the lots a
+  sale consumed, by lot ID. Before, it skipped every lot with the same open
+  date, so a second buy on the same bar was never used as a replacement
+  lot and the loss stayed allowed. `Disposition` gains an additive
+  `disposedLotIds: Set<UUID>`, filled by `USWashSale` and `CanadianACB`.
+  Hand-built dispositions with no lot IDs keep the old open-date match, and
+  JSON without the field still decodes (apl9000/hq#712).
+
 ## [0.6.0] - 2026-12-09
 
 ### Testing

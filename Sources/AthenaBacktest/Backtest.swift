@@ -360,7 +360,8 @@ public actor BacktestEngine {
 
         // Tax reconciliation: wash-sale / superficial-loss adjustments after
         // the 30-day forward window has closed (i.e., end of run).
-        let provisional = await broker.recordedDispositions()
+        // Use the portfolio's split-adjusted copy so quantities share units with lotHistory.
+        let provisional = await portfolio.dispositionHistory
         let lotHistory = await portfolio.lotHistory
         let (reconciled, adjustedLots) = config.taxRegime.reconcileDisallowance(
             dispositions: provisional, lotHistory: lotHistory

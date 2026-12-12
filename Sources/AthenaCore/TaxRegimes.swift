@@ -39,7 +39,8 @@ internal func makeDisposition(
         proceeds: Money(proceeds, fill.commission.currency),
         costBasis: Money(basis, fill.commission.currency),
         realizedPnL: Money(pnl, fill.commission.currency),
-        holdingPeriod: HoldingPeriod.classify(openDate: lot.openDate, closeDate: fill.filledAt)
+        holdingPeriod: HoldingPeriod.classify(openDate: lot.openDate, closeDate: fill.filledAt),
+        disposedLotIds: [lot.id]
     )
 }
 
@@ -48,6 +49,15 @@ internal func daysBetween(_ a: Date, _ b: Date) -> Int {
     // Requesting [.day] always populates .day.
     Calendar(identifier: .gregorian)
         .dateComponents([.day], from: a, to: b).day!
+}
+
+/// True when `lot` is one of the lots `disposition` consumed. Dispositions
+/// built without lot IDs fall back to the legacy `openDate` match.
+internal func isDisposedLot(_ lot: TaxLot, of disposition: Disposition) -> Bool {
+    if disposition.disposedLotIds.isEmpty {
+        return lot.openDate == disposition.openDate
+    }
+    return disposition.disposedLotIds.contains(lot.id)
 }
 
 /// Generic 30-day-window disallowance reconciler used by both wash-sale
@@ -71,6 +81,13 @@ internal func reconcileLossDisallowance(
 
     var disallowedRemainingPerLot: [UUID: Decimal] = [:]
     for lot in lots { disallowedRemainingPerLot[lot.id] = lot.quantity }
+    // Shares already sold by any disposition can't absorb a disallowance:
+    // the basis bump would never reach that sale's realized P&L (hq#712).
+    for d in dispositions where d.disposedLotIds.count == 1 {
+        if let id = d.disposedLotIds.first, let left = disallowedRemainingPerLot[id] {
+            disallowedRemainingPerLot[id] = max(0, left - d.quantity)
+        }
+    }
 
     var adjusted = dispositions
     for (origIdx, d) in sortedDisp {
@@ -82,7 +99,9 @@ internal func reconcileLossDisallowance(
             let lot = lots[i]
             guard lot.symbol == d.symbol else { continue }
             // A lot can't replace itself — skip the lot(s) being disposed.
-            if lot.openDate == d.openDate { continue }
+            // Match by lot ID so other lots opened on the same date (e.g. two
+            // buys on one bar) still count as replacements (hq#712).
+            if isDisposedLot(lot, of: d) { continue }
             // Replacement window: opened within ±30 days of the close date.
             let days = daysBetween(d.closeDate, lot.openDate)
             guard days >= -30 && days <= 30 else { continue }
@@ -161,7 +180,8 @@ public struct CanadianACB: TaxRegime {
                 proceeds: Money(proceeds, fill.commission.currency),
                 costBasis: Money(basis, fill.commission.currency),
                 realizedPnL: Money(pnl, fill.commission.currency),
-                holdingPeriod: HoldingPeriod.classify(openDate: lot.openDate, closeDate: fill.filledAt)
+                holdingPeriod: HoldingPeriod.classify(openDate: lot.openDate, closeDate: fill.filledAt),
+                disposedLotIds: [lot.id]
             )
         }
     }
