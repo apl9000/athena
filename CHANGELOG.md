@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `disposedLotIds: Set<UUID>`, filled by `USWashSale` and `CanadianACB`.
   Hand-built dispositions with no lot IDs keep the old open-date match, and
   JSON without the field still decodes (apl9000/hq#712).
+- The wash-sale and superficial-loss window and the holding period now count
+  calendar days on the America/New_York calendar. Before, they used the
+  host time zone, so a span that crossed the start of daylight saving time
+  was one day short on a UTC host: a rebuy 31 days after a loss was treated
+  as a wash sale, and a 366-day hold as short-term (apl9000/hq#996).
 
 ## [0.6.0] - 2026-12-09
 
