@@ -44,11 +44,22 @@ internal func makeDisposition(
     )
 }
 
-/// Number of calendar days between two dates (signed).
+internal let marketCalendar: Calendar = {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "America/New_York")!
+    return calendar
+}()
+
+/// Number of calendar days between two dates (signed), counted on the
+/// America/New_York calendar that bars and corporate actions default to, so
+/// the result does not depend on the host time zone.
 internal func daysBetween(_ a: Date, _ b: Date) -> Int {
     // Requesting [.day] always populates .day.
-    Calendar(identifier: .gregorian)
-        .dateComponents([.day], from: a, to: b).day!
+    marketCalendar.dateComponents(
+        [.day],
+        from: marketCalendar.startOfDay(for: a),
+        to: marketCalendar.startOfDay(for: b)
+    ).day!
 }
 
 /// True when `lot` is one of the lots `disposition` consumed. Dispositions

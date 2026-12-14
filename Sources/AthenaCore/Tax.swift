@@ -12,10 +12,7 @@ public enum HoldingPeriod: String, Sendable, Codable, Hashable {
     /// US convention: held strictly more than one year is long-term.
     /// Day-counting is calendar days from openDate to closeDate inclusive.
     public static func classify(openDate: Date, closeDate: Date) -> HoldingPeriod {
-        let cal = Calendar(identifier: .gregorian)
-        // Requesting [.day] always populates .day.
-        let days = cal.dateComponents([.day], from: openDate, to: closeDate).day!
-        return days > 365 ? .longTerm : .shortTerm
+        return daysBetween(openDate, closeDate) > 365 ? .longTerm : .shortTerm
     }
 }
 
