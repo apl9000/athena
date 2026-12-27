@@ -1,6 +1,7 @@
 # CI — Athena
 #
-# Runs swift build + swift test on every pull request and push to main.
+# Runs swift build + swift test on every pull request and push to main
+# and to release branches.
 #
 # Platforms:
 #   macOS — full build + test with 90% line-coverage gate (xcrun llvm-cov).
@@ -15,9 +16,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
   pull_request:
-    branches: [main]
+    branches: [main, 'release/**']
 
 env:
   COVERAGE_THRESHOLD: "90.0"
@@ -26,13 +27,13 @@ jobs:
   # ── macOS: build + test + 90% line-coverage gate ─────────────────────────
   build-test-coverage:
     name: Build, Test, Coverage Gate
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
 
-      - name: Select Xcode 15.4
-        run: sudo xcode-select -s /Applications/Xcode_15.4.app
+      - name: Select Xcode 16.4
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
 
       - name: Show toolchain
         run: |
