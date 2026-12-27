@@ -306,9 +306,9 @@ final class MLXEquivalenceGateTests: XCTestCase {
                     edBT.totalReturn, 0,
                     "Cell \(i) [\(mlx.params)]: event-driven totalReturn is 0 despite fills"
                 )
-                XCTAssertNotNil(
-                    edBT.sharpe,
-                    "Cell \(i) [\(mlx.params)]: event-driven sharpe is nil (zero variance)"
+                XCTAssertNotEqual(
+                    edBT.sharpe, 0,
+                    "Cell \(i) [\(mlx.params)]: event-driven sharpe is 0 (zero variance)"
                 )
             }
             XCTAssertEqual(
@@ -323,7 +323,7 @@ final class MLXEquivalenceGateTests: XCTestCase {
                 accuracy: EquityTolerance,
                 "Cell \(i) [\(mlx.params)]: finalEquity mismatch across runners"
             )
-            assertSharpeEqual(
+            XCTAssertEqual(
                 edBT.sharpe, mlxBT.sharpe,
                 accuracy: EquivalenceTolerance,
                 "Cell \(i) [\(mlx.params)]: sharpe mismatch across runners"
