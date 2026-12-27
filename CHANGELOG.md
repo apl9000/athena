@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-27
+
+A patch release for users pinned to `0.5.x`. It fixes two cases where
+v0.5.0 gave wrong backtest results without an error. Both fixes are
+already on `main` for v0.6.0.
+
+### Fixed
+
+- **AthenaCore**: Event-driven equity no longer stays flat on a non-CAD
+  backtest that uses the default commission. `BacktestConfig`'s default
+  `FreeCommission()` is in CAD, so a USD backtest booked its positions
+  and cash in a CAD bucket that equity never counted, and total return
+  was always 0. New positions are now booked in the portfolio's base
+  currency. The MLX equivalence gate now compares equity across the
+  event-driven and vectorized runners.
+  ([hq#856](https://github.com/apl9000/hq/issues/856))
+- **AthenaCore**: `USWashSale` now adds a disallowed loss only to the
+  basis of the matched shares of the replacement lot, not to the whole
+  lot. ([hq#711](https://github.com/apl9000/hq/issues/711))
+
+### Known issues
+
+- A non-zero commission in a currency other than the portfolio's (e.g.
+  `FixedCommission(amount:)`, which defaults to CAD, on a USD backtest)
+  is not subtracted from event-driven equity. This is fixed in v0.6.0,
+  which raises an error instead. That change is breaking, so it is not
+  in 0.5.1.
+
 ## [0.5.0] - 2026-10-15
 
 The "MLX vectorized engine release". Adds the `AthenaMLX` module with
@@ -296,7 +324,8 @@ Initial public release.
 - macOS only in CI; Linux support is best-effort.
 - Real market data (`data/SPY.csv`) is not committed; users provide their own.
 
-[Unreleased]: https://github.com/apl9000/athena/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/apl9000/athena/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/apl9000/athena/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/apl9000/athena/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/apl9000/athena/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/apl9000/athena/compare/v0.2.0...v0.3.0
