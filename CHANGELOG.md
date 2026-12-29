@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `Package.resolved` is committed, and it is no longer listed in
+  `.gitignore`. Circuitry's Swift build cache keys on that file, so Athena
+  builds can reuse a warm `.build` instead of resolving from scratch
+  (apl9000/hq#950). Athena currently has no external package dependencies,
+  so the pins list is empty. The committed file affects only this
+  repository's own builds and CI; packages that depend on Athena ignore it.
+
 ### Fixed
 
 - Wash-sale and superficial-loss reconciliation now skips only the lots a
